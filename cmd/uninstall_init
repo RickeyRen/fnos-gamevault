@@ -1,0 +1,7 @@
+#!/bin/bash
+# 卸载前（程序文件还在）：按向导选择移除 iSCSI 导出。默认移除——卸载后没人再维护它们。
+# 命令行卸载没有向导变量时不动导出（升级重装走这条路，玩家不掉线）。
+if [ "${wizard_remove_exports:-}" = "true" ]; then
+    /usr/bin/python3 "${TRIM_APPDEST}/server/lifecycle.py" unexport-all >> "${TRIM_PKGVAR}/gamevault.log" 2>&1 || true
+fi
+exit 0

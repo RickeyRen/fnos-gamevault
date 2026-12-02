@@ -1,0 +1,21 @@
+[
+  {
+    "stepTitle": "卸载 GameVault",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载不会删除任何游戏盘（母盘、克隆盘里的游戏都会保留）。重新安装后可以直接接着用。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_remove_exports",
+        "label": "玩家电脑上的游戏盘连接",
+        "initValue": "true",
+        "options": [
+          { "label": "断开并移除 iSCSI 导出（推荐：卸载后没有程序再维护它们，NAS 重启后也会消失）", "value": "true" },
+          { "label": "暂时保留（重新安装前玩家还能继续用，直到 NAS 重启）", "value": "false" }
+        ]
+      }
+    ]
+  }
+]

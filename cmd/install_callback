@@ -1,0 +1,8 @@
+#!/bin/bash
+mkdir -p "${TRIM_PKGVAR}" "${TRIM_PKGETC:-${TRIM_PKGVAR}}" 2>/dev/null || true
+chmod +x "${TRIM_APPDEST}/server/main.py" 2>/dev/null || true
+# 安装向导里填的管理密码：交给服务在启动时哈希保存，然后删除明文文件
+if [ -n "${wizard_admin_password:-}" ]; then
+    printf '%s' "${wizard_admin_password}" | /usr/bin/python3 "${TRIM_APPDEST}/server/lifecycle.py" set-password "${TRIM_PKGVAR}"
+fi
+exit 0

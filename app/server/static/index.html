@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GameVault</title>
+    <script>
+      // 先于样式确定深浅色，避免闪白
+      try {
+        var t = localStorage.getItem("gv-theme") || "auto";
+        var dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="./assets/index-BXX6OkTC.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-BLXQ4ufn.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-C5VmfQ1O.js">
+    <link rel="modulepreload" crossorigin href="./assets/echarts-B3sQBlpb.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-B16GcGhy.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

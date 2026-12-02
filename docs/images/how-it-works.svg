@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14151a"/>
+      <stop offset="1" stop-color="#0b0c10"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9f0a"/>
+      <stop offset="1" stop-color="#ff6a00"/>
+    </linearGradient>
+    <linearGradient id="nas" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#23252d"/>
+      <stop offset="1" stop-color="#1a1b21"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8e8e93"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#30d158"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="560" rx="28" fill="url(#bg)"/>
+
+  <!-- NAS -->
+  <rect x="40" y="56" width="640" height="448" rx="24" fill="url(#nas)" stroke="#2f3139"/>
+  <text x="72" y="98" fill="#f2f2f7" font-size="22" font-weight="700">飞牛 NAS</text>
+  <text x="72" y="124" fill="#8e8e93" font-size="14">ZFS 存储空间 / LVM 精简池（可选 NVMe 缓存）</text>
+
+  <!-- 母盘 -->
+  <rect x="72" y="176" width="220" height="184" rx="20" fill="url(#base)"/>
+  <text x="182" y="230" fill="#fff" font-size="22" font-weight="700" text-anchor="middle">母盘</text>
+  <text x="182" y="262" fill="#fff" font-size="14" text-anchor="middle" opacity=".92">全家的游戏</text>
+  <text x="182" y="284" fill="#fff" font-size="14" text-anchor="middle" opacity=".92">只存一份</text>
+  <text x="182" y="330" fill="#fff" font-size="28" font-weight="800" text-anchor="middle">2.2 TB</text>
+
+  <!-- 克隆 -->
+  <g font-size="15">
+    <rect x="388" y="160" width="260" height="64" rx="16" fill="#0a84ff" fill-opacity=".16" stroke="#0a84ff" stroke-opacity=".55"/>
+    <text x="408" y="188" fill="#f2f2f7" font-weight="600">小明的游戏盘</text>
+    <text x="408" y="210" fill="#8e8e93" font-size="13">只多占自己新装的部分</text>
+
+    <rect x="388" y="248" width="260" height="64" rx="16" fill="#ff375f" fill-opacity=".14" stroke="#ff375f" stroke-opacity=".55"/>
+    <text x="408" y="276" fill="#f2f2f7" font-weight="600">小红的游戏盘</text>
+    <text x="408" y="298" fill="#8e8e93" font-size="13">只多占自己新装的部分</text>
+
+    <rect x="388" y="336" width="260" height="64" rx="16" fill="#30d158" fill-opacity=".13" stroke="#30d158" stroke-opacity=".55"/>
+    <text x="408" y="364" fill="#f2f2f7" font-weight="600">小刚的游戏盘</text>
+    <text x="408" y="386" fill="#8e8e93" font-size="13">只多占自己新装的部分</text>
+  </g>
+
+  <!-- 母盘 → 克隆 -->
+  <g stroke="#8e8e93" stroke-width="2" fill="none" marker-end="url(#arr)">
+    <path d="M292 240 C 340 240, 340 192, 384 192"/>
+    <path d="M292 268 L 384 280"/>
+    <path d="M292 296 C 340 296, 340 368, 384 368"/>
+  </g>
+  <text x="300" y="168" fill="#8e8e93" font-size="13">秒级克隆</text>
+
+  <!-- 合并 -->
+  <path d="M518 412 C 518 470, 182 470, 182 368" stroke="#30d158" stroke-width="2.4" fill="none" stroke-dasharray="7 6" marker-end="url(#arrG)"/>
+  <rect x="270" y="446" width="176" height="34" rx="17" fill="#30d158" fill-opacity=".15"/>
+  <text x="358" y="469" fill="#30d158" font-size="14" font-weight="600" text-anchor="middle">夜里自动合并新游戏</text>
+
+  <!-- iSCSI -->
+  <g stroke="#5e5ce6" stroke-width="2.4" fill="none" marker-end="url(#arr)">
+    <path d="M648 192 L 812 192"/>
+    <path d="M648 280 L 812 280"/>
+    <path d="M648 368 L 812 368"/>
+  </g>
+  <text x="730" y="178" fill="#a5a3ff" font-size="13" text-anchor="middle">iSCSI</text>
+  <text x="730" y="266" fill="#a5a3ff" font-size="13" text-anchor="middle">iSCSI</text>
+  <text x="730" y="354" fill="#a5a3ff" font-size="13" text-anchor="middle">iSCSI</text>
+
+  <!-- PCs -->
+  <g>
+    <rect x="820" y="156" width="340" height="72" rx="18" fill="#1c1d23" stroke="#2f3139"/>
+    <rect x="840" y="174" width="44" height="32" rx="6" fill="none" stroke="#f2f2f7" stroke-width="2"/>
+    <path d="M852 214 h20" stroke="#f2f2f7" stroke-width="2"/>
+    <text x="902" y="186" fill="#f2f2f7" font-size="16" font-weight="600">小明的电脑</text>
+    <text x="902" y="210" fill="#8e8e93" font-size="13">G: 盘，像本地硬盘一样玩</text>
+
+    <rect x="820" y="244" width="340" height="72" rx="18" fill="#1c1d23" stroke="#2f3139"/>
+    <rect x="840" y="262" width="44" height="32" rx="6" fill="none" stroke="#f2f2f7" stroke-width="2"/>
+    <path d="M852 302 h20" stroke="#f2f2f7" stroke-width="2"/>
+    <text x="902" y="274" fill="#f2f2f7" font-size="16" font-weight="600">小红的电脑</text>
+    <text x="902" y="298" fill="#8e8e93" font-size="13">E: 盘，Steam 直接识别</text>
+
+    <rect x="820" y="332" width="340" height="72" rx="18" fill="#1c1d23" stroke="#2f3139"/>
+    <rect x="840" y="350" width="44" height="32" rx="6" fill="none" stroke="#f2f2f7" stroke-width="2"/>
+    <path d="M852 390 h20" stroke="#f2f2f7" stroke-width="2"/>
+    <text x="902" y="362" fill="#f2f2f7" font-size="16" font-weight="600">小刚的电脑</text>
+    <text x="902" y="386" fill="#8e8e93" font-size="13">开机自动连接，只认这台电脑</text>
+  </g>
+
+  <text x="990" y="460" fill="#8e8e93" font-size="14" text-anchor="middle">3 个人 × 2.2 TB 的游戏</text>
+  <text x="990" y="488" fill="#30d158" font-size="20" font-weight="700" text-anchor="middle">实际只占约 2.3 TB</text>
+</svg>

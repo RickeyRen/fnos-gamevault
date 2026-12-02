@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+"""自动合并：把玩家克隆盘里新装 / 更新的 Steam 游戏并入母盘，再用新母盘重建所有克隆。
+
+流程（所有玩家离线时执行）：
+  1. 检查母盘和克隆都没有 iSCSI 客户端在线，取消它们的导出
+  2. 克隆只读挂载、母盘读写挂载（ntfs-3g，经 loop 设备按分区偏移挂载）
+  3. 读各盘 steamapps/appmanifest_*.acf，同一游戏取 buildid 最新的那份；母盘已有同版本则跳过
+  4. rsync 游戏目录 + acf 进母盘
+  5. 卸载，重建克隆（快照母盘），给每块克隆固定的磁盘 GUID / 卷标，避免和母盘冲突、保持 Windows 盘符
+  6. 恢复导出
+复制出错时不会重建克隆（玩家数据不丢），只恢复导出。
+"""
+
+import glob
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from typing import Any, Callable, Dict, List, Optional
+
+from storage_engine import run_cmd
+
+MNT_ROOT = "/run/gamevault/merge"
+GUID_NS = uuid.UUID("6b1e6f0e-7c3a-4d8e-9a51-6d2f0c8a9e11")
+# 玩家盘里的内容不可信：游戏目录名只能是单段普通名字
+_SAFE_DIR = re.compile(r"^(?!\.{1,2}$)[^/\\\x00]{1,255}$")
+
+
+def inside(path: str, root: str) -> bool:
+    """path 本身不是符号链接，且解析后仍在 root 里面（防止玩家用符号链接 / ../ 把 NAS 上的文件带进母盘）。"""
+    if os.path.islink(path):
+        return False
+    rp, rr = os.path.realpath(path), os.path.realpath(root)
+    return rp == rr or rp.startswith(rr.rstrip(os.sep) + os.sep)
+
+
+def _parse_acf(text: str) -> Dict[str, Any]:
+    def g(key: str) -> str:
+        m = re.search(rf'"{re.escape(key)}"\s+"([^"]*)"', text, re.IGNORECASE)
+        return m.group(1) if m else ""
+
+    def num(s: str) -> int:
+        try:
+            return int(s)
+        except ValueError:
+            return 0
+
+    return {
+        "appid": g("appid"),
+        "name": g("name") or g("installdir"),
+        "installdir": g("installdir"),
+        "buildid": num(g("buildid")),
+        "state": num(g("StateFlags")),
+        "size_bytes": num(g("SizeOnDisk")),
+    }
+
+
+def partition_info(dev: str) -> Optional[Dict[str, Any]]:
+    """最大分区（跳过 MSR）的编号和字节偏移。"""
+    rc, out, _ = run_cmd(["sfdisk", "-J", dev], timeout=10)
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        pt = json.loads(out)["partitiontable"]
+    except Exception:
+        return None
+    ss = int(pt.get("sectorsize") or 512)
+    best = None
+    for p in pt.get("partitions", []):
+        size = int(p.get("size") or 0)
+        if size * ss < 64 * 1024 * 1024:
+            continue
+        m = re.search(r"(\d+)$", p.get("node", ""))
+        if best is None or size > best["size"]:
+            best = {"num": int(m.group(1)) if m else 0, "offset": int(p.get("start") or 0) * ss, "size": size, "bytes": size * ss}
+    return best
+
+
+def dm_map(dev: str, name: str, part: Dict[str, Any], ro: bool) -> str:
+    """把分区映射成 /dev/mapper/<name>（dm linear 支持 discard，释放也是同步的）。"""
+    dm_remove(name)
+    table = f"0 {part['bytes'] // 512} linear {os.path.realpath(dev)} {part['offset'] // 512}"
+    args = ["dmsetup", "create", name] + (["--readonly"] if ro else []) + ["--table", table]
+    rc, _, err = run_cmd(args, timeout=15)
+    if rc != 0:
+        raise RuntimeError(f"dmsetup create {name} 失败: {err.strip()}")
+    run_cmd(["udevadm", "settle", "-t", "10"], timeout=15)
+    return f"/dev/mapper/{name}"
+
+
+def dm_remove(name: str) -> None:
+    if not os.path.exists(f"/dev/mapper/{name}"):
+        return
+    for _ in range(30):
+        rc, _, _ = run_cmd(["dmsetup", "remove", name], timeout=10)
+        if rc == 0:
+            return
+        time.sleep(1)
+
+
+def wait_released(device_path: str, timeout: float = 30) -> bool:
+    """等块设备没有任何打开者（dm open count 为 0）。"""
+    real = os.path.realpath(device_path)
+    name = os.path.basename(real)
+    holders = os.path.join("/sys/block", name, "holders")
+    end = time.time() + timeout
+    while time.time() < end:
+        rc, out, _ = run_cmd(["dmsetup", "info", "-c", "--noheadings", "-o", "open", "-j", _read_major(real), "-m", _read_minor(real)], timeout=5)
+        busy = rc != 0 or out.strip() not in ("0", "")
+        if not busy and not (os.path.isdir(holders) and os.listdir(holders)):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _read_major(dev: str) -> str:
+    try:
+        return str(os.major(os.stat(dev).st_rdev))
+    except OSError:
+        return "0"
+
+
+def _read_minor(dev: str) -> str:
+    try:
+        return str(os.minor(os.stat(dev).st_rdev))
+    except OSError:
+        return "0"
+
+
+def fix_clone_identity(device_path: str, clone_name: str, label: str) -> List[str]:
+    """克隆盘继承了母盘的 GPT GUID 和卷标：改成按克隆名固定的值。
+
+    固定（而不是随机）是为了每次重建后 Windows 仍把它认成同一块盘、保持原盘符。
+    """
+    notes = []
+    part = partition_info(device_path)
+    disk_guid = str(uuid.uuid5(GUID_NS, f"disk:{clone_name}")).upper()
+    rc, _, err = run_cmd(["sfdisk", "--disk-id", device_path, disk_guid], timeout=15)
+    notes.append("磁盘 GUID 已更新" if rc == 0 else f"磁盘 GUID 更新失败: {err.strip()}")
+    if part and part["num"]:
+        part_guid = str(uuid.uuid5(GUID_NS, f"part:{clone_name}")).upper()
+        rc, _, err = run_cmd(["sfdisk", "--part-uuid", device_path, str(part["num"]), part_guid], timeout=15)
+        notes.append("分区 GUID 已更新" if rc == 0 else f"分区 GUID 更新失败: {err.strip()}")
+        name = "gvlbl_" + re.sub(r"[^A-Za-z0-9_]", "_", clone_name)
+        try:
+            mdev = dm_map(device_path, name, part, ro=False)
+            rc2, _, err2 = run_cmd(["ntfslabel", "-f", mdev, label[:32]], timeout=15)
+            notes.append(f"卷标 {label}" if rc2 == 0 else f"卷标失败: {err2.strip()}")
+        except RuntimeError as e:
+            notes.append(str(e))
+        finally:
+            dm_remove(name)
+    run_cmd(["blockdev", "--rereadpt", device_path], timeout=10)
+    return notes
+
+
+NTFS_TYPE = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"  # Windows「基本数据分区」
+
+
+def format_ntfs(device_path: str, label: str = "GameVault") -> Dict[str, Any]:
+    """新建的母盘直接在 NAS 上分好区、格式化成 NTFS：Windows 连上就是一块能用的盘，不用进「磁盘管理」。
+
+    只用于刚建好的空盘：盘上已有分区表时拒绝执行。"""
+    dev = os.path.realpath(device_path)
+    if not os.path.exists(dev):
+        return {"ok": False, "error": f"设备不存在: {device_path}"}
+    rc, out, _ = run_cmd(["sfdisk", "-J", dev], timeout=10)
+    if rc == 0 and out.strip():
+        return {"ok": False, "error": "盘上已经有分区，不再格式化"}
+    rc, out, err = run_cmd(["sfdisk", "--quiet", "--wipe", "always", dev], timeout=30,
+                           input_text=f"label: gpt\nstart=2048, type={NTFS_TYPE}, name=\"{label[:30]}\"\n")
+    if rc != 0:
+        return {"ok": False, "error": f"分区失败: {(err or out).strip()}"}
+    run_cmd(["blockdev", "--rereadpt", dev], timeout=10)
+    part = partition_info(dev)
+    if not part:
+        return {"ok": False, "error": "分区后读不到分区表"}
+    # NTFS 单卷上限 = 簇大小 × 2^32：4K 簇最多 16 TB
+    tb = part["bytes"] / 1024 ** 4
+    cluster = 4096 if tb <= 15.9 else 8192 if tb <= 31.9 else 16384
+    name = "gvfmt_" + re.sub(r"[^A-Za-z0-9_]", "_", os.path.basename(dev))
+    try:
+        mdev = dm_map(dev, name, part, ro=False)
+        rc, out, err = run_cmd(["mkntfs", "-Q", "-F", "-q", "-L", label[:32], "-c", str(cluster),
+                                "-s", "512", "-p", str(part["offset"] // 512), "-H", "255", "-S", "63", mdev], timeout=600)
+        if rc != 0:
+            return {"ok": False, "error": f"格式化失败: {(err or out).strip()}"}
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        dm_remove(name)
+    run_cmd(["blockdev", "--rereadpt", dev], timeout=10)
+    return {"ok": True, "message": f"已格式化为 NTFS（卷标 {label}）"}
+
+
+class Mounted:
+    """loop + ntfs-3g 挂载的上下文管理器。"""
+
+    def __init__(self, dev: str, name: str, rw: bool):
+        self.dev, self.name, self.rw = dev, name, rw
+        self.map = ""
+        self.path = os.path.join(MNT_ROOT, name)
+
+    def __enter__(self) -> "Mounted":
+        part = partition_info(self.dev)
+        if not part:
+            raise RuntimeError(f"{self.name}: 找不到 NTFS 分区（盘还没在 Windows 里格式化？）")
+        self.map = "gvm_" + re.sub(r"[^A-Za-z0-9_]", "_", self.name)
+        mdev = dm_map(self.dev, self.map, part, ro=not self.rw)
+        os.makedirs(self.path, exist_ok=True)
+        opts = ("rw,big_writes" if self.rw else "ro") + ",noatime,nosuid,nodev,noexec"
+        rc, _, err = run_cmd(["mount", "-t", "ntfs-3g", "-o", opts, mdev, self.path], timeout=60)
+        if rc != 0:
+            dm_remove(self.map)
+            hint = "（卷标记为未正常卸载，请在 Windows 里正常断开或关机后再合并）" if "unclean" in err.lower() or "hibernat" in err.lower() else ""
+            raise RuntimeError(f"{self.name}: 挂载失败 {err.strip()}{hint}")
+        return self
+
+    def trim(self) -> str:
+        rc, out, err = run_cmd(["fstrim", "-v", self.path], timeout=3600)
+        return out.strip() if rc == 0 else f"fstrim 失败: {err.strip()}"
+
+    def __exit__(self, *exc) -> None:
+        run_cmd(["sync"], timeout=120)
+        for _ in range(5):
+            rc, _, _ = run_cmd(["umount", self.path], timeout=120)
+            if rc == 0 or not os.path.ismount(self.path):
+                break
+            time.sleep(2)
+        if self.map:
+            dm_remove(self.map)
+        try:
+            os.rmdir(self.path)
+        except OSError:
+            pass
+
+
+def library_root(mnt: str) -> Optional[str]:
+    """找 Steam 库目录（含 steamapps 的那层）。"""
+    for cand in ("SteamLibrary", "steamlibrary", "Steam", "."):
+        p = os.path.join(mnt, cand)
+        for sa in ("steamapps", "SteamApps"):
+            if os.path.isdir(os.path.join(p, sa)) and inside(p, mnt) and inside(os.path.join(p, sa), mnt):
+                return os.path.normpath(p)
+    return None
+
+
+def read_manifests(lib: Optional[str]) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    if not lib:
+        return out
+    sa = os.path.join(lib, "steamapps")
+    for f in glob.glob(os.path.join(sa, "appmanifest_*.acf")):
+        try:
+            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                m = _parse_acf(fh.read())
+        except OSError:
+            continue
+        if not m["appid"].isdigit() or not _SAFE_DIR.match(m["installdir"] or "") or os.path.islink(f):
+            continue
+        m["acf_path"] = f
+        m["dir"] = os.path.join(sa, "common", m["installdir"])
+        if os.path.lexists(m["dir"]) and not inside(m["dir"], os.path.join(sa, "common")):
+            continue
+        out[m["appid"]] = m
+    return out
+
+
+SKIP_TOP = {"system volume information", "$recycle.bin", "steamlibrary", "steamapps", "config.msi", "recovery", "msocache"}
+SKIP_FILES = {"pagefile.sys", "swapfile.sys", "hiberfil.sys", "dumpstack.log.tmp", "dumpstack.log"}
+
+
+def top_level_items(root: str) -> List[str]:
+    """盘根目录下需要同步的非 Steam 文件夹 / 文件。"""
+    out = []
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return out
+    for n in sorted(names):
+        low = n.lower()
+        if low in SKIP_TOP or low in SKIP_FILES or low.startswith("gv_speedtest"):
+            continue
+        if not inside(os.path.join(root, n), root):
+            continue
+        out.append(n)
+    return out
+
+
+def plan_merge(base: Dict[str, Dict[str, Any]], clones: Dict[str, Dict[str, Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """每个游戏取 buildid 最高、且完整安装（StateFlags=4）的那份；母盘已有同版或更新则跳过。"""
+    best: Dict[str, Dict[str, Any]] = {}
+    for clone_name, mans in clones.items():
+        for appid, m in mans.items():
+            if not (m["state"] & 4) or not os.path.isdir(m["dir"]):
+                continue
+            cur = best.get(appid)
+            if cur is None or m["buildid"] > cur["buildid"]:
+                best[appid] = dict(m, source=clone_name, owners=[clone_name])
+            elif cur is not None and clone_name not in cur["owners"]:
+                cur["owners"].append(clone_name)
+    plan = []
+    for appid, m in best.items():
+        b = base.get(appid)
+        if b and b["buildid"] >= m["buildid"] and (b["state"] & 4):
+            continue
+        m["action"] = "update" if b else "add"
+        m["base_buildid"] = b["buildid"] if b else 0
+        plan.append(m)
+    return sorted(plan, key=lambda x: x["name"].lower())
+
+
+class MergeRunner:
+    def __init__(self, deps: Dict[str, Callable[..., Any]]):
+        """deps: volumes() / targets() / exports() / unexport(iqn) / export(vol) /
+        refresh(clone_vol, base_vol) / store / audit(action, target, status, detail)"""
+        self.d = deps
+        self.lock = threading.Lock()
+        self.running = False
+        self.step = ""
+        self.log: List[Dict[str, Any]] = []
+        self.progress = 0.0
+        self.last_result: Optional[Dict[str, Any]] = None
+
+    def state(self) -> Dict[str, Any]:
+        return {"running": self.running, "step": self.step, "progress": round(self.progress, 3), "log": self.log[-200:], "last": self.last_result}
+
+    def _log(self, msg: str, level: str = "info") -> None:
+        self.log.append({"ts": int(time.time()), "level": level, "msg": msg})
+        print(f"[merge] {msg}", flush=True)
+
+    def _set(self, step: str, progress: float) -> None:
+        self.step, self.progress = step, progress
+        self._log(step)
+
+    def topology(self) -> Dict[str, Any]:
+        vols = self.d["volumes"]()
+        bases = [v for v in vols if v.get("role") == "base"]
+        if not bases:
+            return {"error": "还没有母盘"}
+        base = bases[0]
+        bfull = base.get("full_name", "")
+        clones = [v for v in vols if v.get("role") == "clone" and (
+            v.get("origin", "").split("@")[0] == bfull or v.get("parent_base") == bfull or v.get("origin", "").split("/")[-1] == base["name"])]
+        return {"base": base, "clones": clones}
+
+    def start(self, force: bool = False, reason: str = "手动", import_roots: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        with self.lock:
+            if self.running:
+                return {"ok": False, "error": "合并已在进行中"}
+            if self.d.get("scan_busy") and self.d["scan_busy"]():
+                return {"ok": False, "error": "正在扫描游戏库，约 1 分钟后再试"}
+            topo = self.topology()
+            if topo.get("error"):
+                return {"ok": False, "error": topo["error"]}
+            if not topo["clones"] and not import_roots:
+                return {"ok": False, "error": "母盘还没有克隆盘，不需要合并"}
+            busy = self.online_clients(topo)
+            if busy and not force and not import_roots:
+                return {"ok": False, "blocked": True, "error": "有玩家在线：" + "、".join(busy) + "。请先关闭 Steam 并断开 iSCSI。"}
+            self.running = True
+            self.log = []
+            self.progress = 0.0
+        threading.Thread(target=self._run, args=(topo, reason, import_roots), name="gv-merge", daemon=True).start()
+        return {"ok": True, "message": "导入已开始" if import_roots else "合并已开始"}
+
+    def online_clients(self, topo: Dict[str, Any]) -> List[str]:
+        blocks = {v["block_name"]: v for v in [topo["base"], *topo["clones"]] if v.get("block_name")}
+        busy = []
+        for t in self.d["targets"]():
+            if not t["active_clients"]:
+                continue
+            for l in t["luns"]:
+                v = blocks.get(l.get("block_name"))
+                if v:
+                    busy.append(f"{v.get('owner') or v['name']}（{', '.join(c.get('client_ip', '') for c in t['active_clients'])}）")
+        return busy
+
+    def _run(self, topo: Dict[str, Any], reason: str, import_roots: Optional[Dict[str, str]] = None) -> None:
+        """普通合并：所有克隆离线，读克隆 → 写母盘 → 重建克隆。
+        导入模式（import_roots）：从现成目录（如备份）写母盘，克隆不动；写完后若克隆都离线就顺手重建，
+        否则留给下一次合并重建。"""
+        started = int(time.time())
+        base, clones = topo["base"], topo["clones"]
+        result: Dict[str, Any] = {"started_at": started, "reason": reason, "status": "error", "added": [], "skipped": [], "bytes": 0, "errors": []}
+        importing = bool(import_roots)
+        pause_ids = {base["id"]} if importing else {base["id"], *[c["id"] for c in clones]}
+        saved_exports = [e for e in self.d["exports"]() if e["volume_id"] in pause_ids]
+        copied_ok = False
+        try:
+            self._set(f"准备：母盘 {base['name']}，" + (f"从 {len(import_roots)} 个目录导入" if importing else f"{len(clones)} 块克隆"), 0.02)
+            for e in saved_exports:
+                self.d["unexport"](e["iqn"])
+                self._log(f"已暂停导出 {e['name']}")
+            os.makedirs(MNT_ROOT, exist_ok=True)
+
+            self._set("挂载磁盘", 0.04)
+            mounts: List[Mounted] = []
+            try:
+                bm = Mounted(base["device_path"], "base", rw=True).__enter__()
+                mounts.append(bm)
+                sources: Dict[str, str] = {}
+                if importing:
+                    for name, path in import_roots.items():
+                        if not os.path.isdir(path):
+                            raise RuntimeError(f"导入目录不存在: {path}")
+                        sources[name] = path
+                else:
+                    for c in clones:
+                        cm = Mounted(c["device_path"], c["name"], rw=False).__enter__()
+                        mounts.append(cm)
+                        sources[c.get("owner") or c["name"]] = cm.path
+
+                base_lib = library_root(bm.path)
+                if not base_lib:
+                    base_lib = os.path.join(bm.path, "SteamLibrary")
+                    os.makedirs(os.path.join(base_lib, "steamapps", "common"), exist_ok=True)
+                    self._log("母盘还没有 Steam 库，已创建 SteamLibrary/steamapps")
+                base_mans = read_manifests(base_lib)
+                src_mans = {name: read_manifests(library_root(path)) for name, path in sources.items()}
+                for name, mans in src_mans.items():
+                    self._log(f"{name}: 找到 {len(mans)} 款 Steam 游戏，{len(top_level_items(sources[name]))} 个其他文件夹")
+                plan = plan_merge(base_mans, src_mans)
+                total = sum(p["size_bytes"] for p in plan) or 1
+                self._log(f"母盘已有 {len(base_mans)} 款；需要并入 Steam 游戏 {len(plan)} 款，约 {total / 1024**3:.1f} GB")
+
+                st = shutil.disk_usage(bm.path)
+                if st.free < total * 1.05:
+                    raise RuntimeError(f"母盘剩余空间不足：需要 {total / 1024**3:.0f} GB，只剩 {st.free / 1024**3:.0f} GB")
+
+                done = 0
+                for p in plan:
+                    self._set(f"并入 {p['name']}（来自 {p['source']}，build {p['buildid']}）", 0.06 + 0.6 * done / total)
+                    common = os.path.join(base_lib, "steamapps", "common")
+                    dst_dir = os.path.join(common, p["installdir"])
+                    if not inside(p["dir"], os.path.dirname(p["dir"])) or (os.path.lexists(dst_dir) and not inside(dst_dir, common)):
+                        self._log(f"跳过 {p['name']}：游戏目录是符号链接或不在 Steam 库里", "warn")
+                        continue
+                    os.makedirs(dst_dir, exist_ok=True)
+                    rc, _, err = run_cmd(["rsync", "-rt", "--delete", "--inplace", p["dir"].rstrip("/") + "/", dst_dir + "/"], timeout=12 * 3600)
+                    if rc not in (0, 24):
+                        raise RuntimeError(f"复制 {p['name']} 失败: {err.strip()[-300:]}")
+                    shutil.copyfile(p["acf_path"], os.path.join(base_lib, "steamapps", os.path.basename(p["acf_path"])))
+                    done += p["size_bytes"]
+                    result["added"].append({"appid": p["appid"], "name": p["name"], "buildid": p["buildid"], "action": p["action"], "source": p["source"], "owners": p["owners"], "size_bytes": p["size_bytes"], "kind": "steam"})
+                    result["bytes"] += p["size_bytes"]
+
+                # 非 Steam：盘根目录的其他文件夹，只增不删，同名文件取较新的（rsync -u）
+                names = list(sources.items())
+                for idx, (name, root) in enumerate(names):
+                    for item in top_level_items(root):
+                        src = os.path.join(root, item)
+                        dst = os.path.join(bm.path, item)
+                        if not inside(src, root) or (os.path.lexists(dst) and not inside(dst, bm.path)):
+                            continue
+                        self._set(f"同步其他文件夹 {item}（来自 {name}）", 0.66 + 0.18 * idx / max(1, len(names)))
+                        args = ["rsync", "-rtu", "--inplace", "--stats", src + ("/" if os.path.isdir(src) else ""), dst + ("/" if os.path.isdir(src) else "")]
+                        if os.path.isdir(src):
+                            os.makedirs(dst, exist_ok=True)
+                        rc, out, err = run_cmd(args, timeout=12 * 3600)
+                        if rc not in (0, 23, 24):
+                            raise RuntimeError(f"同步 {item} 失败: {err.strip()[-300:]}")
+                        m = re.search(r"Total transferred file size: ([\d,]+)", out)
+                        moved = int(m.group(1).replace(",", "")) if m else 0
+                        if moved > 0:
+                            result["added"].append({"appid": "", "name": item, "buildid": 0, "action": "folder", "source": name, "owners": [name], "size_bytes": moved, "kind": "folder"})
+                            result["bytes"] += moved
+                            self._log(f"{item}: 写入 {moved / 1024**3:.2f} GB")
+                        if rc == 23:
+                            self._log(f"{item}: 部分文件无法复制（权限或文件名问题），已跳过", "error")
+
+                self._set("回收母盘已删除文件的空间（TRIM）", 0.84)
+                self._log(bm.trim())
+                copied_ok = True
+            finally:
+                self._set("卸载磁盘", 0.86)
+                for m in reversed(mounts):
+                    try:
+                        m.__exit__(None, None, None)
+                    except Exception as e:  # noqa: BLE001
+                        result["errors"].append(f"卸载 {m.name}: {e}")
+
+            if copied_ok:
+                rebuild = clones
+                if importing:
+                    busy = self.online_clients({"base": base, "clones": clones})
+                    if busy:
+                        rebuild = []
+                        self._log("有玩家在线（" + "、".join(busy) + "），克隆盘留到下次合并时重建；重建后才能看到导入的游戏", "error")
+                    else:
+                        for e in self.d["exports"]():
+                            if e["volume_id"] in {c["id"] for c in clones}:
+                                self.d["unexport"](e["iqn"])
+                                saved_exports.append(e)
+                if rebuild:
+                    self._set("用新母盘重建克隆盘", 0.9)
+                for c in rebuild:
+                    if not wait_released(c["device_path"]):
+                        self._log(f"{c['name']} 仍被占用，继续尝试重建", "error")
+                    r = {"ok": False}
+                    for attempt in range(3):
+                        r = self.d["refresh"](c, base)
+                        if r.get("ok"):
+                            break
+                        time.sleep(3)
+                    if not r.get("ok"):
+                        result["errors"].append(f"重建 {c['name']} 失败: {r.get('error')}")
+                        self._log(f"重建 {c['name']} 失败: {r.get('error')}", "error")
+                        continue
+                    for _ in range(40):
+                        if os.path.exists(c["device_path"]):
+                            break
+                        time.sleep(0.25)
+                    notes = fix_clone_identity(c["device_path"], c["name"], f"Steam-{c.get('owner') or c['name']}")
+                    self._log(f"{c['name']} 已重建：" + "，".join(notes))
+                if importing and not rebuild and clones:
+                    result["errors"].append("克隆盘未重建（有玩家在线），下次合并时会自动重建")
+            result["status"] = "ok" if copied_ok and not result["errors"] else ("partial" if copied_ok else "error")
+        except Exception as e:  # noqa: BLE001
+            result["errors"].append(str(e))
+            self._log(str(e), "error")
+        finally:
+            self._set("恢复 iSCSI 导出", 0.97)
+            vols = {v["id"]: v for v in self.d["volumes"]()}
+            for e in saved_exports:
+                v = vols.get(e["volume_id"])
+                if v:
+                    r = self.d["export"](v)
+                    self._log(f"已恢复导出 {v['name']}" if r.get("ok") else f"恢复导出 {v['name']} 失败: {r.get('error')}", "info" if r.get("ok") else "error")
+            result["finished_at"] = int(time.time())
+            self.last_result = result
+            try:
+                self.d["store"].add_merge(result)
+            except Exception:
+                pass
+            n_games = sum(1 for a in result["added"] if a.get("kind") != "folder")
+            n_dirs = len(result["added"]) - n_games
+            summary = f"并入 {n_games} 款游戏、{n_dirs} 个文件夹，{result['bytes'] / 1024**3:.1f} GB" + (f"；{'；'.join(result['errors'])}" if result["errors"] else "")
+            self.d["audit"]("merge_import" if importing else "merge", base["name"], result["status"], summary)
+            self._set(("完成：" if result["status"] != "error" else "失败：") + summary, 1.0)
+            self.running = False
+            if self.d.get("after"):
+                try:
+                    self.d["after"]()
+                except Exception:
+                    pass
+
+
+def preview_from_library(lib: Optional[Dict[str, Any]], topo: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """用游戏库扫描缓存（只读、不挂载）估算下一次合并会并入什么。"""
+    if not lib or topo.get("error"):
+        return []
+    base_id = topo["base"]["id"]
+    clone_ids = {c["id"]: c for c in topo["clones"]}
+    out = []
+    for g in lib.get("games", []):
+        if not g.get("appid"):
+            continue
+        base_inst = [i for i in g["instances"] if i["volume_id"] == base_id]
+        b_build = max([int(i.get("buildid") or 0) for i in base_inst], default=-1)
+        src = [i for i in g["instances"] if i["volume_id"] in clone_ids and int(i.get("buildid") or 0) > b_build]
+        if not src:
+            continue
+        top = max(src, key=lambda i: int(i.get("buildid") or 0))
+        out.append({
+            "appid": g["appid"], "name": g["name"], "size_bytes": g["size_bytes"],
+            "action": "update" if base_inst else "add", "buildid": int(top.get("buildid") or 0),
+            "source": clone_ids[top["volume_id"]].get("owner") or top["volume_name"],
+            "owners": sorted({clone_ids[i["volume_id"]].get("owner") or i["volume_name"] for i in src}),
+        })
+    return sorted(out, key=lambda x: -x["size_bytes"])

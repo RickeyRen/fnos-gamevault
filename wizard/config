@@ -1,0 +1,19 @@
+[
+  {
+    "stepTitle": "重置管理密码",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "忘记 GameVault 网页的登录密码时，在这里填一个新密码（至少 8 位）。保存后所有已登录的浏览器都需要重新登录。不需要重置就留空。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_reset_password",
+        "label": "新的管理密码",
+        "rules": [
+          { "pattern": "^(.{8,64})?$", "message": "留空，或 8–64 位" }
+        ]
+      }
+    ]
+  }
+]

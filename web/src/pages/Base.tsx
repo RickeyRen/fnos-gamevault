@@ -1,0 +1,444 @@
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowRight, ArrowUp, CheckCircle2, ChevronDown, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import type { PageKey } from "../App";
+import { PageHeader } from "../App";
+import { api } from "../lib/api";
+import { useData } from "../lib/store";
+import { useToast } from "../ui/overlay";
+import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
+import type { FsList, MergeInfo, MergeResult } from "../lib/types";
+import { Modal } from "../ui/overlay";
+import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Skeleton, Spinner, inputCls, spring } from "../ui/core";
+
+export default function BasePage({ go }: { go: (p: PageKey) => void }) {
+  const toast = useToast();
+  const { refresh } = useData();
+  const [info, setInfo] = useState<MergeInfo | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+
+  const load = useCallback(() => api.merge().then(setInfo).catch(() => {}), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const running = !!info?.state.running;
+  useEffect(() => {
+    const t = setInterval(load, running ? 1500 : 10_000);
+    return () => clearInterval(t);
+  }, [running, load]);
+  // 合并刚结束：刷新概览
+  const [wasRunning, setWasRunning] = useState(false);
+  useEffect(() => {
+    if (wasRunning && !running) refresh();
+    setWasRunning(running);
+  }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!info) return <Skeleton className="h-[60vh] rounded-[26px]" />;
+  const clones = info.topology.clones ?? [];
+  const blocked = info.online.length > 0;
+
+  const run = async (force = false) => {
+    setStarting(true);
+    try {
+      const r = await api.mergeRun(force);
+      if (!r.ok) throw new Error(r.error);
+      toast("合并已开始");
+      load();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setStarting(false);
+    }
+  };
+  const rescan = async () => {
+    setScanning(true);
+    try {
+      await api.scanLibrary();
+      toast("已开始扫描，约 1 分钟后预览会更新");
+      setTimeout(load, 30_000);
+    } finally {
+      setScanning(false);
+    }
+  };
+  const setSchedule = async (enabled: boolean, hour: number) => {
+    const r = await api.mergeSchedule({ enabled, hour });
+    if (r.ok) {
+      toast(enabled ? `每天 ${hour}:00 自动合并` : "已关闭自动合并");
+      load();
+    }
+  };
+
+  return (
+    <Page>
+      <PageHeader
+        title="合并"
+        sub="玩家各自装的游戏（Steam 和其他平台），每天自动并入母盘；第二天所有人都能直接玩，只占一份空间"
+        right={
+          <Button variant="primary" icon={<GitMerge size={15} />} loading={starting || running} disabled={running || blocked || !clones.length} onClick={() => run()}>
+            {running ? "合并中…" : "立即合并"}
+          </Button>
+        }
+      />
+
+      {info.error ? (
+        <Card>
+          <Empty icon={<HardDrive size={36} />} title={info.error}>
+            先在「游戏盘」页设置母盘，并为每位玩家建一块共享克隆。
+            <div className="mt-3">
+              <Button variant="primary" onClick={() => go("volumes")}>
+                去游戏盘
+              </Button>
+            </div>
+          </Empty>
+        </Card>
+      ) : (
+        <>
+          <div className="grid gap-3.5 xl:grid-cols-[1fr_340px]">
+            <FlowCard base={info.topology.base ?? ""} clones={clones} running={running} progress={info.state.progress} />
+            <ScheduleCard schedule={info.schedule} onChange={setSchedule} last={info.history[0]} />
+          </div>
+
+          {blocked && !running && (
+            <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-5 py-4 text-[13px]">
+              <ShieldAlert size={18} className="mt-0.5 shrink-0 text-orange" />
+              <div>
+                <b>现在不能合并：</b>
+                {info.online.join("、")} 还连着。合并要暂时断开所有游戏盘，请先退出 Steam 并在「iSCSI 发起程序」里断开；定时合并会自动等大家离线。
+              </div>
+            </motion.div>
+          )}
+
+          <AnimatePresence>{(running || info.state.log.length > 0) && <RunCard info={info} />}</AnimatePresence>
+
+          <Card>
+            <CardTitle
+              sub={info.scanned_at ? `根据 ${fmtAgo(info.scanned_at)}的扫描估算；实际以合并时读到的为准` : "还没扫描过"}
+              right={
+                <Button size="sm" icon={<RefreshCw size={13} className={scanning ? "animate-spin" : ""} />} onClick={rescan} disabled={scanning || running}>
+                  重新扫描
+                </Button>
+              }
+            >
+              下次合并会并入
+            </CardTitle>
+            {info.preview.length === 0 ? (
+              <div className="rounded-[16px] bg-fill px-4 py-6 text-center text-[13px] text-label-2">没有新游戏，母盘已是最新</div>
+            ) : (
+              <div className="grid gap-2">
+                <div className="mb-1 text-[12.5px] text-label-2">
+                  共 {info.preview.length} 款，约 {fmtBytes(info.preview.reduce((s, g) => s + g.size_bytes, 0))}
+                </div>
+                {info.preview.map((g, i) => (
+                  <GameRow key={g.appid} g={g} i={i} />
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <ImportCard disabled={running} onStarted={load} />
+
+          <Card>
+            <CardTitle sub="最近 20 次">合并记录</CardTitle>
+            {info.history.length === 0 ? <div className="py-6 text-center text-[13px] text-label-2">还没有合并过</div> : <div className="grid gap-2">{info.history.map((h) => <HistoryRow key={h.started_at} h={h} />)}</div>}
+          </Card>
+        </>
+      )}
+    </Page>
+  );
+}
+
+/* ---------- 流程示意：克隆 → 母盘 → 克隆 ---------- */
+function FlowCard({ base, clones, running, progress }: { base: string; clones: { name: string; owner: string }[]; running: boolean; progress: number }) {
+  const colors = ["#0a84ff", "#ff375f", "#30d158", "#bf5af2"];
+  return (
+    <Card>
+      <CardTitle sub="并入新游戏 → 快照母盘 → 重建每个人的克隆">合并流程</CardTitle>
+      <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 py-4">
+        <div className="flex flex-col gap-2">
+          {clones.map((c, i) => (
+            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="自己下载" />
+          ))}
+        </div>
+        <Flow on={running && progress < 0.86} />
+        <motion.div animate={running ? { scale: [1, 1.04, 1] } : {}} transition={{ repeat: Infinity, duration: 1.6 }} className="flex flex-col items-center gap-2 rounded-[22px] bg-[linear-gradient(145deg,color-mix(in_srgb,#ff9f0a_22%,transparent),color-mix(in_srgb,#ff375f_14%,transparent))] px-3 py-5 text-center">
+          <div className="grid h-11 w-11 place-items-center rounded-[14px] bg-[linear-gradient(145deg,#ff9f0a,#ff375f)] text-white shadow-lg">
+            <HardDrive size={20} />
+          </div>
+          <div className="text-[13.5px] font-semibold">母盘</div>
+          <div className="max-w-full truncate text-[11px] text-label-2">{base}</div>
+        </motion.div>
+        <Flow on={running && progress >= 0.86} />
+        <div className="flex flex-col gap-2">
+          {clones.map((c, i) => (
+            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="拥有全部游戏" />
+          ))}
+        </div>
+      </div>
+      {running && <Bar pct={progress * 100} h={6} color="linear-gradient(90deg,#ff9f0a,#ff375f)" />}
+    </Card>
+  );
+}
+
+function Node({ color, title, sub }: { color: string; title: string; sub: string }) {
+  return (
+    <div className="flex items-center gap-2.5 rounded-[16px] bg-fill px-3 py-2.5">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: color }}>
+        <User size={15} />
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-[13px] font-semibold">{title}</div>
+        <div className="truncate text-[11px] text-label-2">{sub}</div>
+      </div>
+    </div>
+  );
+}
+
+function Flow({ on }: { on: boolean }) {
+  return (
+    <div className="relative flex w-10 items-center justify-center text-label-3 sm:w-16">
+      <div className="h-[2px] w-full rounded-full bg-sep" />
+      {on &&
+        [0, 1, 2].map((i) => (
+          <motion.span key={i} className="absolute left-0 h-2 w-2 rounded-full bg-orange" initial={{ x: 0, opacity: 0 }} animate={{ x: ["0%", "500%"], opacity: [0, 1, 0] }} transition={{ repeat: Infinity, duration: 1.2, delay: i * 0.4 }} />
+        ))}
+      <ArrowRight size={16} className="absolute -right-1" />
+    </div>
+  );
+}
+
+/* ---------- 定时 ---------- */
+function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boolean; hour: number }; onChange: (e: boolean, h: number) => void; last?: MergeResult }) {
+  return (
+    <Card className="flex flex-col">
+      <CardTitle
+        sub="大家离线时执行；有人在线就每 10 分钟重试，最多等 3 小时"
+        right={
+          <button
+            role="switch"
+            aria-checked={schedule.enabled}
+            onClick={() => onChange(!schedule.enabled, schedule.hour)}
+            className={cn("relative h-[31px] w-[51px] rounded-full transition-colors", schedule.enabled ? "bg-green" : "bg-fill ring-1 ring-sep")}
+          >
+            <motion.span layout transition={spring} className="absolute top-[2px] h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,.25)]" style={{ left: schedule.enabled ? 22 : 2 }} />
+          </button>
+        }
+      >
+        <span className="flex items-center gap-2">
+          <Clock size={16} /> 每天自动合并
+        </span>
+      </CardTitle>
+      <div className={cn("flex items-baseline gap-2 transition-opacity", !schedule.enabled && "opacity-40")}>
+        <select
+          value={schedule.hour}
+          disabled={!schedule.enabled}
+          onChange={(e) => onChange(true, +e.target.value)}
+          className="rounded-[12px] bg-fill px-2 py-1 text-[34px] font-bold tracking-[-0.03em] outline-none"
+        >
+          {Array.from({ length: 24 }, (_, h) => (
+            <option key={h} value={h}>
+              {String(h).padStart(2, "0")}:00
+            </option>
+          ))}
+        </select>
+        <span className="text-[13px] text-label-2">开始</span>
+      </div>
+      <div className="mt-auto pt-4 text-[12.5px] text-label-2">
+        {last ? (
+          <>
+            上次：{fmtTime(last.started_at)} · {statusText(last)}
+          </>
+        ) : (
+          "还没合并过"
+        )}
+      </div>
+    </Card>
+  );
+}
+
+const addedText = (h: MergeResult) => {
+  const dirs = h.added.filter((a) => a.kind === "folder").length;
+  return `并入 ${h.added.length - dirs} 款游戏${dirs ? `、${dirs} 个文件夹` : ""}`;
+};
+const statusText = (h: MergeResult) => (h.status === "ok" ? `成功，${addedText(h)}` : h.status === "partial" ? `部分完成，${addedText(h)}` : "失败");
+
+/* ---------- 运行中 ---------- */
+function RunCard({ info }: { info: MergeInfo }) {
+  const s = info.state;
+  return (
+    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+      <Card>
+        <CardTitle right={s.running ? <Spinner className="text-orange" /> : s.last?.status === "ok" ? <CheckCircle2 size={18} className="text-green" /> : <XCircle size={18} className="text-red" />}>
+          {s.running ? "正在合并" : "本次合并"}
+        </CardTitle>
+        <div className="mb-2 text-[14px] font-semibold">{s.step}</div>
+        <Bar pct={s.progress * 100} h={8} color={s.running ? "linear-gradient(90deg,#ff9f0a,#ff375f)" : s.last?.status === "error" ? "var(--red)" : "var(--green)"} />
+        <div className="scroll mt-3 max-h-[220px] rounded-[14px] bg-black/85 p-3 font-mono text-[11.5px] leading-relaxed text-[#d1d1d6]">
+          {s.log.map((l, i) => (
+            <div key={i} className={l.level === "error" ? "text-[#ff6961]" : ""}>
+              <span className="text-[#8e8e93]">{new Date(l.ts * 1000).toLocaleTimeString("zh-CN", { hour12: false })}</span> {l.msg}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </motion.div>
+  );
+}
+
+function GameRow({ g, i }: { g: MergeInfo["preview"][number]; i: number }) {
+  return (
+    <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid items-center gap-3 rounded-[14px] bg-fill px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
+      <div className="flex min-w-0 items-center gap-3">
+        <img src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`} alt="" loading="lazy" className="h-[30px] w-[80px] shrink-0 rounded-[7px] object-cover" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
+        <span className="truncate text-[13.5px] font-semibold">{g.name}</span>
+      </div>
+      <Badge t={g.action === "add" ? "green" : g.action === "folder" ? "gray" : "blue"}>{g.action === "add" ? "新游戏" : g.action === "folder" ? "文件夹" : "更新"}</Badge>
+      <span className="text-[12px] text-label-2">来自 {g.source}{g.owners.length > 1 && `（${g.owners.length} 人都有）`}</span>
+      <span className="text-right text-[13px] font-semibold tnum">{fmtBytes(g.size_bytes)}</span>
+    </motion.div>
+  );
+}
+
+function HistoryRow({ h }: { h: MergeResult }) {
+  const [open, setOpen] = useState(false);
+  const dur = Math.max(0, h.finished_at - h.started_at);
+  return (
+    <div className="rounded-[16px] bg-fill">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+        {h.status === "ok" ? <CheckCircle2 size={18} className="text-green" /> : h.status === "partial" ? <ShieldAlert size={18} className="text-orange" /> : <XCircle size={18} className="text-red" />}
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold">
+            {statusText(h)} <span className="font-normal text-label-2">· {fmtBytes(h.bytes)}</span>
+          </div>
+          <div className="text-[12px] text-label-2">
+            {fmtTime(h.started_at)} · {h.reason} · 用时 {dur >= 60 ? `${Math.round(dur / 60)} 分钟` : `${dur} 秒`}
+          </div>
+        </div>
+        <motion.span animate={{ rotate: open ? 180 : 0 }} className="text-label-3">
+          <ChevronDown size={16} />
+        </motion.span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }} className="overflow-hidden">
+            <div className="grid gap-1 px-4 pb-3 text-[12.5px]">
+              {h.added.map((g) => (
+                <div key={g.appid || g.name} className="flex justify-between gap-3">
+                  <span>
+                    {g.kind === "folder" ? "📁 " : ""}
+                    {g.name} <span className="text-label-2">· {g.source}</span>
+                  </span>
+                  <span className="tnum text-label-2">{fmtBytes(g.size_bytes)}</span>
+                </div>
+              ))}
+              {h.errors.map((e, i) => (
+                <div key={i} className="text-red">
+                  {e}
+                </div>
+              ))}
+              {!h.added.length && !h.errors.length && <div className="text-label-2">没有需要并入的内容</div>}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* ---------- 从备份目录导入 ---------- */
+function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<{ name: string; path: string }[]>([]);
+  const [picking, setPicking] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ok = rows.length > 0 && rows.every((r) => r.name.trim() && r.path);
+  const start = async () => {
+    setBusy(true);
+    try {
+      const r = await api.mergeImport(Object.fromEntries(rows.map((x) => [x.name.trim(), x.path])));
+      if (r.ok === false) throw new Error(r.error);
+      toast("已开始导入，进度见上方");
+      setRows([]);
+      onStarted();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <CardTitle
+        sub="把 NAS 上已有的游戏目录（旧游戏盘的备份、拷过来的 SteamLibrary）并入母盘；玩家不用断开"
+        right={<Button size="sm" icon={<Plus size={13} />} disabled={disabled} onClick={() => setRows([...rows, { name: `来源${rows.length + 1}`, path: "" }])}>添加目录</Button>}
+      >
+        <span className="inline-flex items-center gap-2"><FolderInput size={17} /> 从备份导入</span>
+      </CardTitle>
+      {rows.length === 0 ? (
+        <div className="rounded-[16px] bg-fill px-4 py-5 text-[13px] leading-relaxed text-label-2">
+          目录里有 <b>SteamLibrary</b>（或直接就是 Steam 库）时，按 appmanifest 识别游戏、同一款取最新版本；其他顶层文件夹（战网、米哈游等）按「新文件覆盖旧文件、不删除」合并。导入完成后克隆盘需要重建一次才能看到新游戏（玩家都离线时自动重建，否则等下次合并）。
+        </div>
+      ) : (
+        <div className="grid gap-2.5">
+          {rows.map((r, i) => (
+            <div key={i} className="grid items-center gap-2 sm:grid-cols-[140px_minmax(0,1fr)_auto_auto]">
+              <input className={inputCls} value={r.name} placeholder="来源名" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <div className="truncate rounded-[12px] bg-fill px-3 py-2 text-[13px]">{r.path || <span className="text-label-3">未选择目录</span>}</div>
+              <Button size="sm" icon={<Folder size={13} />} onClick={() => setPicking(i)}>选择</Button>
+              <Button size="sm" variant="danger" icon={<Trash2 size={13} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>{""}</Button>
+            </div>
+          ))}
+          <div className="flex justify-end">
+            <Button variant="primary" icon={<FolderInput size={15} />} disabled={!ok || disabled} loading={busy} onClick={start}>开始导入</Button>
+          </div>
+        </div>
+      )}
+      <DirPicker open={picking !== null} onClose={() => setPicking(null)} onPick={(p) => { setRows(rows.map((x, j) => (j === picking ? { ...x, path: p } : x))); setPicking(null); }} />
+    </Card>
+  );
+}
+
+function DirPicker({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (p: string) => void }) {
+  const [ls, setLs] = useState<FsList | null>(null);
+  const [err, setErr] = useState("");
+  const go = (p: string) => api.fsList(p).then((x) => { setLs(x); setErr(""); }).catch((e) => setErr((e as Error).message));
+  useEffect(() => {
+    if (open) go(ls?.path || "/");
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const here = ls && ls.path !== "/" ? ls.path : "";
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(v) => !v && onClose()}
+      title="选择目录"
+      description={ls?.path}
+      width={560}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" disabled={!here} onClick={() => here && onPick(here)}>选这个目录</Button>
+        </>
+      }
+    >
+      <div className="grid gap-1.5 text-[13px]">
+        {err && <div className="text-red">{err}</div>}
+        {ls?.steam_here && <div className="rounded-[12px] bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-3 py-2 text-green-ink">这个目录里有 Steam 游戏库</div>}
+        {ls && ls.path !== "/" && (
+          <button className="flex items-center gap-2 rounded-[12px] px-3 py-2 text-left hover:bg-fill" onClick={() => go(ls.parent && ls.parent !== ls.path ? ls.parent : "/")}>
+            <ArrowUp size={15} className="text-label-2" /> 上一级
+          </button>
+        )}
+        <div className="scroll grid max-h-[340px] gap-0.5">
+          {ls?.dirs.map((d) => (
+            <button key={d.path} className="flex items-center gap-2 rounded-[12px] px-3 py-2 text-left hover:bg-fill" onClick={() => go(d.path)}>
+              {d.steam ? <Gamepad2 size={15} className="text-green" /> : <Folder size={15} className="text-accent-ink" />}
+              <span className="flex-1 truncate">{d.name}</span>
+              {d.steam && <Badge t="green">Steam 库</Badge>}
+            </button>
+          ))}
+          {ls && ls.dirs.length === 0 && <div className="px-3 py-4 text-label-2">没有子目录</div>}
+        </div>
+      </div>
+    </Modal>
+  );
+}

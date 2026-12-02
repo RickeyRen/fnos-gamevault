@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.fpk
+dist/
+.DS_Store
+.vscode/
+.idea/
+web/node_modules/
+*.key
+*.crt
+*.csr

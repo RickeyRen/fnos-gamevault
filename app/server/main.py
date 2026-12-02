@@ -1,0 +1,1000 @@
+#!/usr/bin/env python3
+"""GameVault HTTP/SSE API server + embedded static SPA host (zero third-party deps)."""
+
+import json
+import mimetypes
+import os
+import re
+import secrets
+import signal
+import socket
+import sys
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+
+SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
+if SERVER_DIR not in sys.path:
+    sys.path.insert(0, SERVER_DIR)
+
+from auth import Auth
+from benchmark import BenchmarkRunner
+import client_script
+import system_check
+import volume_ops
+from clone_orchestrator import CloneOrchestrator
+from game_scanner import scan_all_volumes
+from iscsi_manager import IscsiManager
+from merge_engine import MergeRunner, fix_clone_identity, format_ntfs, preview_from_library
+from metrics_collector import MetricsCollector
+from storage_engine import StorageEngine
+from storage_engine import run_cmd
+from store import Store
+
+
+def _read_version() -> str:
+    """版本号以应用包的 manifest 为准（开发目录和飞牛安装目录里都在 server/../../manifest）。"""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "manifest"), encoding="utf-8") as f:
+            m = re.search(r"^version\s*=\s*(\S+)", f.read(), re.M)
+            return m.group(1) if m else "dev"
+    except OSError:
+        return "dev"
+
+
+APP_VERSION = _read_version()
+PORT = int(os.environ.get("GAMEVAULT_PORT", "18868"))
+# 默认不放 /tmp：本机其他用户可以抢先建目录、放 initial_password 重置管理密码
+DATA_DIR = os.environ.get("GAMEVAULT_DATA_DIR", "/var/lib/gamevault")
+STATIC_DIR = os.path.join(SERVER_DIR, "static")
+
+os.umask(0o077)  # 数据库里有 CHAP 密码和密码哈希：新建的文件只给 root 读
+os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+for _f in ("gamevault.db", "gamevault.db-wal", "gamevault.db-shm", "gamevault.log"):
+    try:
+        os.chmod(os.path.join(DATA_DIR, _f), 0o600)
+    except OSError:
+        pass
+store = Store(DATA_DIR)
+storage = StorageEngine()
+iscsi = IscsiManager()
+metrics = MetricsCollector(storage, history_len=180)
+orchestrator = CloneOrchestrator(storage, iscsi)
+bench = BenchmarkRunner(store)
+auth = Auth(store, DATA_DIR)
+PUBLIC_API = {"/api/pair", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
+
+def _vol_device(engine: str, full_name: str) -> str:
+    return f"/dev/zvol/{full_name}" if engine == "zfs" else f"/dev/{full_name}"
+
+
+def _merge_refresh(clone: dict, base: dict) -> dict:
+    return orchestrator.refresh_clone_from_base(
+        engine=clone["engine"], clone_full_name=clone["full_name"], base_full_name=base["full_name"], block_name="", force=True,
+    )
+
+
+merger = MergeRunner({
+    "volumes": lambda: storage.get_unified_storage(store.get_volume_roles())["volumes"],
+    "targets": lambda: iscsi.list_targets(),
+    "exports": lambda: store.list_exports(),
+    "unexport": lambda iqn: iscsi.unexport(iqn),
+    "export": lambda vol: _export_volume(vol),
+    "refresh": _merge_refresh,
+    "store": store,
+    "audit": lambda *a: store.log_audit(*a),
+    "after": lambda: _trigger_async_scan(),
+    "scan_busy": lambda: _scan_running,
+})
+
+_scan_lock = threading.Lock()
+_scan_running = False
+
+
+def _trigger_async_scan() -> bool:
+    global _scan_running
+    with _scan_lock:
+        if _scan_running or merger.running:
+            return False
+        _scan_running = True
+
+    def _worker() -> None:
+        global _scan_running
+        try:
+            roles = store.get_volume_roles()
+            st = storage.get_unified_storage(roles)
+            report = scan_all_volumes(st["volumes"])
+            store.set_scan_cache(report, "library")
+            store.log_audit("game_scan", "all_volumes", "ok", f"扫描完成，共识别 {report['summary']['total_unique_games']} 款游戏")
+        except Exception as e:
+            store.log_audit("game_scan", "all_volumes", "error", str(e))
+        finally:
+            with _scan_lock:
+                _scan_running = False
+
+    threading.Thread(target=_worker, name="gv-scanner", daemon=True).start()
+    return True
+
+
+def _managed(engine: str, full_name: str):
+    """只认 GameVault 列出来的游戏盘（ZFS 只列 gamevault 目录下的 zvol），防止接口被拿去删别的数据。"""
+    prefix = "zfs:" if engine == "zfs" else "lvm:"
+    return _find_volume(prefix + (full_name or ""))
+
+
+def _find_volume(volume_id: str):
+    st = storage.get_unified_storage(store.get_volume_roles())
+    return next((v for v in st["volumes"] if v["id"] == volume_id), None)
+
+
+def _export_volume(vol: dict) -> dict:
+    res = iscsi.export_block(vol["name"], vol["device_path"], access=store.get_access(vol["id"]))
+    if res.get("ok"):
+        store.add_export(vol["id"], vol["name"], res["iqn"], vol["device_path"])
+    return res
+
+
+
+def _nas_ips() -> list:
+    """可作为 iSCSI 门户的本机 IPv4（排除回环和 docker 网桥）。"""
+    rc, out, _ = run_cmd(["ip", "-o", "-4", "addr", "show"], timeout=5)
+    res = []
+    for l in out.splitlines() if rc == 0 else []:
+        p = l.split()
+        if len(p) < 4:
+            continue
+        dev, ip = p[1], p[3].split("/")[0]
+        if dev == "lo" or dev.startswith(("docker", "br-", "veth", "virbr", "tailscale", "zt")):
+            continue
+        speed = 0
+        try:
+            with open(f"/sys/class/net/{dev}/speed") as f:
+                speed = max(0, int(f.read().strip()))
+        except (OSError, ValueError):
+            pass
+        res.append({"ip": ip, "iface": dev, "speed_mbps": speed})
+    return res
+
+
+def _pools() -> list:
+    st = storage.get_unified_storage(store.get_volume_roles())
+    return (st["zfs"].get("pools") or []) + (st["lvm_bcache"].get("pools") or [])
+
+
+def _export_of(volume_id: str):
+    return next((e for e in store.list_exports() if e["volume_id"] == volume_id), None)
+
+
+def _exports_view() -> list:
+    out = []
+    for e in store.list_exports():
+        acc = store.get_access(e["volume_id"])
+        out.append({**e, "initiators": acc.get("initiators", []), "chap_user": acc.get("chap_user", ""),
+                    "chap": bool(acc.get("chap_user")), "live": iscsi.read_access(e["iqn"])})
+    return out
+
+# 合并 / 重建克隆时会故意先取消导出；这期间自动恢复不能把导出补回去，否则盘一直被占用
+_export_hold = threading.Lock()
+
+
+def _best_portal() -> str:
+    """默认门户：速度最快的网口（玩家电脑一般接在万兆 / 2.5G 口上）。"""
+    ips = sorted(_nas_ips(), key=lambda x: -x["speed_mbps"])
+    return ips[0]["ip"] if ips else ""
+
+
+# ---------- 配对：连接脚本带一次性配对码，在玩家电脑上运行时自动登记这台电脑 ----------
+PAIR_TTL = 7 * 86400
+_pair_lock = threading.Lock()
+
+
+def _pair_tokens() -> dict:
+    now = time.time()
+    return {k: v for k, v in (store.get_setting("pair_tokens", {}) or {}).items() if v.get("exp", 0) > now}
+
+
+def _new_pair_token(volume_id: str, acc: dict):
+    """返回 (配对码, CHAP 用户名, CHAP 密码)。CHAP 在下载脚本时就定好，配对成功后才写进 iSCSI 配置。"""
+    token = secrets.token_urlsafe(24)
+    chap_user = acc.get("chap_user") or "gamevault"
+    chap_pass = acc.get("chap_pass") or secrets.token_urlsafe(12)[:16]
+    with _pair_lock:
+        toks = _pair_tokens()
+        toks[Auth._tid(token)] = {"volume_id": volume_id, "exp": time.time() + PAIR_TTL,
+                                  "chap_user": chap_user, "chap_pass": chap_pass, "initiator": ""}
+        if len(toks) > 200:
+            toks = dict(sorted(toks.items(), key=lambda kv: kv[1]["exp"])[-200:])
+        store.set_setting("pair_tokens", toks)
+    return token, chap_user, chap_pass
+
+
+def _pair(token: str, initiator: str) -> tuple:
+    """配对码换绑定：这台电脑成为这块盘唯一允许连接的电脑，并开启 CHAP；盘还没导出就顺手导出。"""
+    initiator = (initiator or "").strip().lower()
+    if not iscsi.IQN_RE.match(initiator):
+        return 400, {"ok": False, "error": "电脑标识不合法"}
+    with _pair_lock:
+        toks = _pair_tokens()
+        rec = toks.get(Auth._tid(token or ""))
+        if not rec:
+            return 403, {"ok": False, "error": "配对码无效或已过期（7 天），请在 GameVault 网页里重新下载连接脚本"}
+        if rec.get("initiator") and rec["initiator"] != initiator:
+            return 403, {"ok": False, "error": "这个连接脚本已经在另一台电脑上用过了。要换电脑，请在 GameVault 网页里重新下载"}
+        vol = _find_volume(rec["volume_id"])
+        if not vol:
+            return 404, {"ok": False, "error": "这块盘已经不在了"}
+        if merger.running:
+            return 409, {"ok": False, "error": "NAS 正在合并游戏，几分钟后再运行一次"}
+        acc = {"initiators": [initiator], "chap_user": rec["chap_user"], "chap_pass": rec["chap_pass"]}
+        err = iscsi.validate_access(acc)
+        if err:
+            return 400, {"ok": False, "error": err}
+        old = store.get_access(vol["id"])
+        with _export_hold:
+            exp = _export_of(vol["id"])
+            store.set_access(vol["id"], acc)
+            res = iscsi.apply_access(exp["iqn"], acc) if exp else _export_volume(vol)
+            if not res.get("ok"):
+                store.set_access(vol["id"], old)
+                return 500, {"ok": False, "error": res.get("error") or "导出失败"}
+        rec["initiator"] = initiator
+        toks[Auth._tid(token)] = rec
+        store.set_setting("pair_tokens", toks)
+    changed = old.get("initiators") != [initiator]
+    store.log_audit("iscsi_pair", vol["name"], "ok", f"已配对电脑 {initiator}" + ("（替换了之前绑定的电脑）" if old.get("initiators") and changed else ""))
+    return 200, {"ok": True, "iqn": iscsi.iqn_for(vol["name"]), "message": "已配对"}
+
+
+def _reconcile_exports() -> None:
+    """configfs 重启后会清空：按数据库记录把导出补回来。"""
+    if merger.running or not _export_hold.acquire(blocking=False):
+        return
+    try:
+        _reconcile_exports_locked()
+    finally:
+        _export_hold.release()
+
+
+def _reconcile_exports_locked() -> None:
+    exps = store.list_exports()
+    if exps and not iscsi.ensure_fabric():
+        return
+    for e in exps:
+        tdir = os.path.join("/sys/kernel/config/target/iscsi", e["iqn"])
+        if os.path.isdir(tdir):
+            continue
+        if not os.path.exists(e["device_path"]) and e["volume_id"].startswith("lvm:"):
+            # 克隆盘是快照，开机默认不激活
+            run_cmd(["lvchange", "-ay", "-K", e["volume_id"][4:]], timeout=60)
+        if not os.path.exists(e["device_path"]):
+            continue
+        res = iscsi.export_block(e["name"], e["device_path"], access=store.get_access(e["volume_id"]))
+        store.log_audit("iscsi_export", e["name"], "ok" if res.get("ok") else "error", "自动恢复：" + str(res.get("message") or res.get("error", "")))
+
+
+def _exports_missing() -> bool:
+    return any(not os.path.isdir(os.path.join("/sys/kernel/config/target/iscsi", e["iqn"])) for e in store.list_exports())
+
+
+def _reconcile_loop() -> None:
+    """每 3 秒看一眼导出是否还在（飞牛 iSCSI 服务重启会清空全部目标，要尽快补回，玩家只掉几秒）；
+    每 30 秒做一次完整检查：参数漂移修复 + 同步飞牛配置。"""
+    first = True
+    last_full = 0.0
+    while True:
+        try:
+            full = time.time() - last_full >= 30
+            if full or _exports_missing():
+                _reconcile_exports()
+            if full and not merger.running:
+                last_full = time.time()
+                for e in store.list_exports():
+                    fixed = iscsi.fix_drift(e["iqn"], store.get_access(e["volume_id"]))
+                    if fixed:
+                        store.log_audit("iscsi_drift", e["name"], "ok", "已改回：" + "、".join(fixed))
+                r = iscsi.sync_fnos(force=first)
+                if not r.get("skipped"):
+                    store.log_audit("fnos_iscsi_sync", "trim.iscsi", "ok" if r.get("ok") else "error", "写入飞牛 iSCSI 配置：" + str(r.get("message", "")))
+                first = False
+        except Exception as e:  # noqa: BLE001
+            print(f"reconcile error: {e}", flush=True)
+        time.sleep(3)
+
+
+def _merge_schedule() -> dict:
+    return store.get_setting("merge_schedule", {"enabled": False, "hour": 4})
+
+
+def _merge_loop() -> None:
+    """每天在设定的整点后 3 小时窗口内尝试合并；有人在线就每 10 分钟重试。"""
+    last_try = 0.0
+    while True:
+        time.sleep(60)
+        try:
+            sch = _merge_schedule()
+            if not sch.get("enabled"):
+                continue
+            now = time.localtime()
+            today = time.strftime("%Y-%m-%d", now)
+            if store.get_setting("merge_last_auto_day", "") == today:
+                continue
+            hour = int(sch.get("hour", 4))
+            if not (hour <= now.tm_hour < hour + 3) or time.time() - last_try < 600:
+                continue
+            last_try = time.time()
+            res = merger.start(force=False, reason="定时")
+            if res.get("ok") or "不需要合并" in str(res.get("error", "")):
+                store.set_setting("merge_last_auto_day", today)
+            if res.get("ok"):
+                _trigger_async_scan()
+        except Exception as e:  # noqa: BLE001
+            print(f"merge loop error: {e}", flush=True)
+
+
+def _build_overview(lite: bool = False) -> dict:
+    roles = store.get_volume_roles()
+    st = storage.get_unified_storage(roles)
+    m = metrics.get_snapshot()
+    targets = iscsi.list_targets()
+    lib = store.get_scan_cache("library")
+    if lib is None and not _scan_running:
+        _trigger_async_scan()
+
+    active_sessions = iscsi.get_active_tcp_sessions()
+    return {
+        "app": {"name": "GameVault", "version": APP_VERSION},
+        "storage": st,
+        "metrics": m,
+        "history": [] if lite else metrics.get_history(120),
+        "iscsi": {
+            "targets": targets,
+            "active_sessions": active_sessions,
+            "online_player_count": len({s["peer_ip"] for s in active_sessions}),
+            "exports": _exports_view(),
+        },
+        "library": lib,
+        "scan_running": _scan_running,
+        "benchmark_running": bench.running,
+    }
+
+
+_sse_slots = threading.BoundedSemaphore(8)  # 实时数据流每个连接占一个线程，限制同时连接数
+
+
+def _local_host(host: str) -> bool:
+    """Host 是 IP、localhost 或本机名：首次设置密码只接受这些，防止 DNS 重绑定的网页抢先设置。"""
+    h = (host or "").strip().lower()
+    if h.startswith("["):  # [IPv6]:port
+        return True
+    name = h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if ":" in name:  # 不带方括号的 IPv6
+        return True
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", name) or name == "localhost":
+        return True
+    hn = socket.gethostname().lower()
+    return name in (hn, hn + ".local", hn.split(".")[0], hn.split(".")[0] + ".local")
+
+
+class GameVaultHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60  # 慢速连接不能一直占着线程
+
+    def log_message(self, fmt: str, *args) -> None:
+        # Quiet request logs except errors
+        pass
+
+    def _send_json(self, obj: object, code: int = 200, cookie: str = "") -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        cl = int(self.headers.get("Content-Length", "0") or 0)
+        if cl <= 0 or cl > 2 * 1024 * 1024:
+            return {}
+        raw = self.rfile.read(cl)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def _serve_static(self, req_path: str) -> None:
+        rel = req_path.lstrip("/") or "index.html"
+        full = os.path.normpath(os.path.join(STATIC_DIR, rel))
+        if os.path.commonpath([full, STATIC_DIR]) != STATIC_DIR or not os.path.isfile(full):
+            full = os.path.join(STATIC_DIR, "index.html")
+        if not os.path.isfile(full):
+            self._send_json({"error": "UI assets not built"}, 404)
+            return
+        ctype, _ = mimetypes.guess_type(full)
+        ctype = ctype or "application/octet-stream"
+        if ctype.startswith(("text/", "application/javascript")):
+            ctype += "; charset=utf-8"
+        with open(full, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache" if full.endswith(".html") else "public, max-age=3600")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _ip(self) -> str:
+        return self.client_address[0] if self.client_address else ""
+
+    def _token(self):
+        return Auth.token_from(self.headers.get("Cookie", ""))
+
+    def _gate(self, path: str) -> bool:
+        """返回 True 表示已拦截（未登录）。"""
+        if not path.startswith("/api/") or path in PUBLIC_API:
+            return False
+        if auth.valid(self._token()):
+            return False
+        self._send_json({"ok": False, "error": "请先登录", "auth": True}, 401)
+        return True
+
+    def _cross_site(self) -> bool:
+        """写操作只接受本页面发来的 JSON 请求。
+
+        浏览器判断 SameSite 时不看端口，飞牛上其他端口的网页也算同站，Cookie 挡不住跨站请求；
+        这里要求 Content-Type 为 JSON（跨源 JSON 请求必须先过 CORS 预检，本服务不放行），
+        并且 Origin（若有）必须和 Host 一致。"""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return True
+        origin = self.headers.get("Origin") or ""
+        if origin and origin != "null":
+            hosts = {(self.headers.get(h) or "").split(",")[0].strip().lower() for h in ("Host", "X-Forwarded-Host")}
+            if urlparse(origin).netloc.lower() not in hosts - {""}:
+                return True
+        return False
+
+    def _auth_post(self, path: str, body: dict) -> bool:
+        if path == "/api/auth/logout":
+            auth.drop(self._token())
+            self._send_json({"ok": True}, cookie=Auth.cookie_header("", clear=True))
+            return True
+        if path == "/api/auth/setup" and not _local_host(self.headers.get("Host", "")):
+            self._send_json({"ok": False, "error": "请用 NAS 的 IP 地址打开页面来设置密码"}, 403)
+            return True
+        fn = {"/api/auth/setup": lambda: auth.setup(body.get("password", ""), self._ip()),
+              "/api/auth/login": lambda: auth.login(body.get("password", ""), self._ip()),
+              "/api/auth/password": lambda: auth.change(body.get("old", ""), body.get("new", ""), self._ip())}.get(path)
+        if not fn:
+            return False
+        ok, err, token = fn()
+        if ok:
+            self._send_json({"ok": True}, cookie=Auth.cookie_header(token))
+        else:
+            self._send_json({"ok": False, "error": err}, 429 if "太多" in err else 400)
+        return True
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+        if self._gate(path):
+            return
+
+        if path == "/api/auth/status":
+            return self._send_json({"configured": auth.configured(), "authed": auth.valid(self._token())})
+
+        if path == "/api/health":
+            return self._send_json({"ok": True, "ts": int(time.time())})
+
+        if path == "/api/overview":
+            return self._send_json(_build_overview(lite=(qs.get("lite") or ["0"])[0] == "1"))
+
+        if path == "/api/metrics/latest":
+            return self._send_json(metrics.get_snapshot())
+
+        if path == "/api/metrics/history":
+            try:
+                pts = int((qs.get("points") or ["60"])[0])
+            except ValueError:
+                pts = 60
+            return self._send_json({"history": metrics.get_history(min(180, max(10, pts)))})
+
+        if path == "/api/history":
+            rng = (qs.get("range") or ["1h"])[0]
+            rng = rng if rng in ("1h", "24h") else "1h"
+            return self._send_json({"range": rng, "step": 60 if rng == "24h" else 10, "items": metrics.get_range(rng)})
+
+        if path == "/api/stream/metrics":
+            if not _sse_slots.acquire(blocking=False):
+                return self._send_json({"ok": False, "error": "实时连接太多，请关掉其他标签页"}, 429)
+            try:
+                return self._stream_metrics()
+            finally:
+                _sse_slots.release()
+        return self._get_rest(path, qs)
+
+    def _stream_metrics(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        try:
+            while True:
+                snap = metrics.get_snapshot()
+                snap["scan_running"] = _scan_running
+                snap["benchmark_running"] = bench.running
+                payload = f"data: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(payload)
+                self.wfile.flush()
+                time.sleep(1.0)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+    def _get_rest(self, path: str, qs: dict) -> None:
+        if path == "/api/library":
+            lib = store.get_scan_cache("library")
+            return self._send_json({"library": lib, "scan_running": _scan_running})
+
+        if path == "/api/tuning":
+            m = metrics.get_snapshot()
+            pnic = (m.get("primary_nic") or {}).get("iface", "")
+            return self._send_json(iscsi.get_tuning_state(pnic))
+
+        if path == "/api/benchmarks":
+            return self._send_json({
+                "running": bench.running,
+                "status": bench.last_status,
+                "items": store.list_benchmarks(20),
+            })
+
+        if path == "/api/merge":
+            topo = merger.topology()
+            lib = store.get_scan_cache("library")
+            return self._send_json({
+                "state": merger.state(),
+                "schedule": _merge_schedule(),
+                "history": store.list_merges(20),
+                "preview": preview_from_library(lib, topo),
+                "scanned_at": (lib or {}).get("scanned_at", 0),
+                "topology": {} if topo.get("error") else {
+                    "base": topo["base"]["name"],
+                    "clones": [{"name": c["name"], "owner": c.get("owner", "")} for c in topo["clones"]],
+                },
+                "online": [] if topo.get("error") else merger.online_clients(topo),
+                "error": topo.get("error", ""),
+            })
+
+        if path == "/api/audit":
+            return self._send_json({"items": store.list_audit(50)})
+
+        if path == "/api/system":
+            sessions = iscsi.get_active_tcp_sessions()
+            return self._send_json({
+                **system_check.capabilities(),
+                "nas_ips": _nas_ips(),
+                "nic_warnings": system_check.nic_warnings([x["local_ip"] for x in sessions]),
+                "bcache_tuning": bool(store.get_setting("bcache_tuning", False)),
+                "storage_notes": _storage_notes,
+                "fnos_phantom": system_check.fnos_phantom_spaces(),
+                "fnos_iscsi": {"present": iscsi.fnos_present(), "sync": iscsi.sync_state(),
+                               "running": run_cmd(["systemctl", "is-active", "iscsimgr_service"], timeout=5)[1].strip() == "active"},
+            })
+
+        if path == "/api/client/script":
+            vid = (qs.get("volume_id") or [""])[0]
+            vol = _find_volume(vid)
+            if not vol:
+                return self._send_json({"ok": False, "error": "找不到这块盘"}, 404)
+            exp = _export_of(vid)
+            portal = (qs.get("portal") or [""])[0]
+            ips = [x["ip"] for x in _nas_ips()]
+            if not portal and ips:
+                portal = _best_portal()
+            if portal not in ips:
+                return self._send_json({"ok": False, "error": "门户 IP 不是本机地址"}, 400)
+            acc = store.get_access(vid)
+            mode = (qs.get("mode") or [""])[0]
+            who = vol.get("owner") or vol.get("display_name") or vol["name"]
+            if mode == "disconnect":
+                text = client_script.build_disconnect(iscsi.iqn_for(vol["name"]))
+                fname = client_script.safe_filename(who, "断开")
+            else:
+                # 还没绑定电脑（或要求换电脑）：脚本里带一次性配对码，运行时把这台电脑登记上来并开 CHAP
+                pair = (qs.get("pair") or ["0"])[0] == "1" or not acc.get("initiators") or not exp
+                chap_user, chap_pass, pair_url, token = acc.get("chap_user", ""), acc.get("chap_pass", ""), "", ""
+                if pair:
+                    token, chap_user, chap_pass = _new_pair_token(vid, acc)
+                    pair_url = f"http://{portal}:{PORT}/api/pair"
+                text = client_script.build_cmd(
+                    player=who, iqn=iscsi.iqn_for(vol["name"]), portal=portal, nas_ips=ips,
+                    # 多连接（MC/S）下 NAS 侧重启 iSCSI 会让内核崩溃，固定单连接
+                    mcs=1, chap_user=chap_user, chap_pass=chap_pass,
+                    clean_fnos=(qs.get("clean") or ["0"])[0] == "1", iqn_prefix=iscsi.IQN_PREFIX,
+                    pair_url=pair_url, pair_token=token,
+                )
+                fname = client_script.safe_filename(who)
+            data = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            ascii_name = re.sub(r"[^A-Za-z0-9_.-]", "_", fname)
+            self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(fname)}")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            store.log_audit("client_script", vol["name"], "ok", ("下载断开脚本" if mode == "disconnect" else "下载连接脚本") + f"（门户 {portal}）")
+            return
+
+        if path == "/api/fs/list":
+            base = os.path.realpath((qs.get("path") or ["/"])[0] or "/")
+            if base == "/":
+                dirs = sorted(d for d in os.listdir("/") if re.match(r"^vol\d+$", d))
+                return self._send_json({"path": "/", "dirs": [{"name": d, "path": "/" + d} for d in dirs]})
+            if not re.match(r"^/vol\d+(/|$)", base) or not os.path.isdir(base):
+                return self._send_json({"ok": False, "error": "只能浏览 /volN 下的目录"}, 400)
+            items = []
+            try:
+                for d in sorted(os.listdir(base)):
+                    full = os.path.join(base, d)
+                    if os.path.isdir(full) and not d.startswith("@") and not d.startswith("."):
+                        items.append({"name": d, "path": full,
+                                      "steam": os.path.isdir(os.path.join(full, "SteamLibrary", "steamapps")) or os.path.isdir(os.path.join(full, "steamapps"))})
+            except OSError as e:
+                return self._send_json({"ok": False, "error": str(e)}, 400)
+            return self._send_json({"path": base, "parent": os.path.dirname(base), "dirs": items[:500],
+                                    "steam_here": os.path.isdir(os.path.join(base, "SteamLibrary", "steamapps")) or os.path.isdir(os.path.join(base, "steamapps"))})
+
+        if path == "/api/blueprint/scheme-a":
+            return self._send_json(orchestrator.generate_scheme_a_blueprint())
+
+        if path == "/api/disks/refresh":
+            disks = storage.get_physical_disks(refresh_smart=True)
+            return self._send_json({"disks": disks})
+
+        return self._serve_static(path)
+
+    def _refresh_clone(self, body, clone_full, prefix, exp):
+        if exp:
+            r = iscsi.unexport(exp["iqn"])
+            if not r.get("ok"):
+                return r
+        res = orchestrator.refresh_clone_from_base(
+            engine=body.get("engine", "zfs"),
+            clone_full_name=clone_full,
+            base_full_name=body.get("base_full_name", ""),
+            block_name="",
+            force=True,
+        )
+        if res.get("ok"):
+            dev = _vol_device(body.get("engine", "zfs"), clone_full)
+            for _ in range(40):
+                if os.path.exists(dev):
+                    break
+                time.sleep(0.25)
+            roles = store.get_volume_roles()
+            owner = (roles.get(prefix + clone_full) or {}).get("owner", "")
+            fix_clone_identity(dev, clone_full.split("/")[-1], f"Steam-{owner or clone_full.split('/')[-1]}")
+        if exp:
+            for _ in range(20):
+                if os.path.exists(exp["device_path"]):
+                    break
+                time.sleep(0.25)
+            iscsi.export_block(exp["name"], exp["device_path"], access=store.get_access(exp["volume_id"]))
+        return res
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/api/") and self._cross_site():
+            return self._send_json({"ok": False, "error": "拒绝跨站请求"}, 403)
+        body = self._read_json()
+        if self._gate(path) or self._auth_post(path, body):
+            return
+
+        if path == "/api/pair":  # 公开接口：凭连接脚本里的配对码登记电脑，按来源 IP 限流
+            if not auth._take_attempt("pair:" + self._ip()):
+                return self._send_json({"ok": False, "error": "尝试次数太多，请 5 分钟后再试"}, 429)
+            code, res = _pair(str(body.get("token", "")), str(body.get("initiator", "")))
+            if res.get("ok"):
+                auth._clear_attempts("pair:" + self._ip())
+            return self._send_json(res, code)
+
+        if path == "/api/library/scan":
+            started = _trigger_async_scan()
+            return self._send_json({"ok": True, "started": started, "scan_running": True})
+
+        if path == "/api/volumes/role":
+            vid = body.get("volume_id", "")
+            if not vid:
+                return self._send_json({"ok": False, "error": "missing volume_id"}, 400)
+            store.upsert_volume_role(
+                volume_id=vid,
+                role=body.get("role", "standalone"),
+                owner=re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("owner", "")))[:32],
+                display_name=re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("display_name", "")))[:64],
+                parent_base=body.get("parent_base", ""),
+                notes=body.get("notes", ""),
+            )
+            store.log_audit("set_role", vid, "ok", f"role={body.get('role')} owner={body.get('owner')}")
+            _trigger_async_scan()
+            return self._send_json({"ok": True})
+
+        if path == "/api/tuning/apply":
+            res = iscsi.apply_tuning(body)
+            store.log_audit("apply_tuning", "system", "ok" if res["ok"] else "partial", json.dumps(res["results"], ensure_ascii=False))
+            return self._send_json(res)
+
+        if path == "/api/system/bcache-tune":
+            res = system_check.apply_bcache_tuning()
+            store.set_setting("bcache_tuning", True)
+            store.log_audit("bcache_tune", "system", "ok" if all(r["ok"] for r in res) else "partial", json.dumps(res, ensure_ascii=False))
+            return self._send_json({"ok": all(r["ok"] for r in res), "results": res})
+
+        if path == "/api/iscsi/access":
+            vid = body.get("volume_id", "")
+            if not _find_volume(vid):
+                return self._send_json({"ok": False, "error": "找不到这块卷"}, 404)
+            inits = [str(i).strip() for i in (body.get("initiators") or []) if str(i).strip()]
+            old = store.get_access(vid)
+            acc = {"initiators": inits, "chap_user": "", "chap_pass": ""}
+            if body.get("chap") and inits:
+                acc["chap_user"] = (body.get("chap_user") or old.get("chap_user") or "gamevault").strip()
+                acc["chap_pass"] = body.get("chap_pass") or old.get("chap_pass") or secrets.token_urlsafe(12)[:16]
+            err = iscsi.validate_access(acc)
+            if err:
+                return self._send_json({"ok": False, "error": err}, 400)
+            exp = _export_of(vid)
+            res = iscsi.apply_access(exp["iqn"], acc) if exp else {"ok": True, "message": "已保存，导出时生效"}
+            if res.get("ok"):
+                store.set_access(vid, acc)
+            store.log_audit("iscsi_access", vid, "ok" if res.get("ok") else "error",
+                            f"绑定 {', '.join(inits) or '不限电脑'}；CHAP {'开' if acc['chap_user'] else '关'}" + ("" if res.get("ok") else f"：{res.get('error')}"))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/volumes/expand":
+            vol = _find_volume(body.get("volume_id", ""))
+            if not vol:
+                return self._send_json({"ok": False, "error": "找不到这块卷"}, 404)
+            if merger.running:
+                return self._send_json({"ok": False, "error": "合并进行中，结束后再扩容"}, 409)
+            try:
+                size = int(body.get("size_gb") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            res = volume_ops.expand_volume(vol, size, exported=bool(_export_of(vol["id"])), pools=_pools())
+            store.log_audit("expand_volume", vol["name"], "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/volumes/delete":
+            vol = _find_volume(body.get("volume_id", ""))
+            if not vol:
+                return self._send_json({"ok": False, "error": "找不到这块卷"}, 404)
+            if body.get("confirm_name") != vol["name"]:
+                return self._send_json({"ok": False, "error": "输入的卷名不对"}, 400)
+            if merger.running or _scan_running:
+                return self._send_json({"ok": False, "error": "合并或扫描进行中，稍后再删"}, 409)
+            exp = _export_of(vol["id"])
+            if exp:
+                t = next((x for x in iscsi.list_targets() if x["iqn"] == exp["iqn"]), None)
+                if t and t["active_clients"]:
+                    return self._send_json({"ok": False, "error": "还有玩家连着这块盘，先让对方断开"}, 409)
+                with _export_hold:
+                    r = iscsi.unexport(exp["iqn"])
+                    if not r.get("ok"):
+                        return self._send_json(r, 400)
+                    store.remove_export(exp["iqn"])
+            all_vols = storage.get_unified_storage(store.get_volume_roles())["volumes"]
+            res = volume_ops.delete_volume(vol, all_vols)
+            if res.get("ok"):
+                store.delete_volume_records(vol["id"])
+                _trigger_async_scan()
+            store.log_audit("delete_volume", vol["name"], "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/clones/create-base":
+            pools = {p.get("name") for p in _pools()} | {f"{p.get('vg')}/{p.get('lv')}" for p in _pools() if p.get("vg")}
+            if body.get("pool", "") not in pools:
+                return self._send_json({"ok": False, "error": "找不到这个存储池"}, 400)
+            try:
+                res = orchestrator.create_base_volume(
+                    engine=body.get("engine", "zfs"),
+                    pool=body.get("pool", ""),
+                    name=body.get("name", ""),
+                    size_gb=int(body.get("size_gb", 2048)),
+                    volblocksize=body.get("volblocksize") or "auto",
+                )
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            if res.get("ok") and res.get("volume_id"):
+                eng, full = res["volume_id"].split(":", 1)
+                store.upsert_volume_role(volume_id=res["volume_id"], role="base", owner="",
+                                         display_name=re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("display_name", "")))[:64],
+                                         parent_base="", notes="")
+                if body.get("format", True):
+                    dev = _vol_device("zfs" if eng == "zfs" else "lvm-thin", full)
+                    for _ in range(80):
+                        if os.path.exists(dev):
+                            break
+                        time.sleep(0.25)
+                    if eng == "lvm":
+                        run_cmd(["lvchange", "-ay", full], timeout=30)
+                    fr = format_ntfs(dev, "GameVault")
+                    res["formatted"] = fr.get("ok", False)
+                    res["message"] = f"{res.get('message', '')}；" + (fr.get("message") or f"自动格式化没成功（{fr.get('error')}），可以连上 Windows 后在「磁盘管理」里手动格式化")
+                _trigger_async_scan()
+            store.log_audit("create_base", body.get("name", ""), "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/clones/create-player":
+            bv = _managed(body.get("engine", "zfs"), body.get("base_full_name", ""))
+            if not bv:
+                return self._send_json({"ok": False, "error": "找不到这块母盘"}, 400)
+            # 母盘还挂在某台电脑上时，Windows 缓存里的数据没落盘，这时拍快照克隆出来的盘可能是坏的
+            if bv.get("block_name") and not body.get("force") and orchestrator.check_online_guard(bv["block_name"])["blocked"]:
+                return self._send_json({"ok": False, "blocked": True,
+                                        "error": "母盘还连着一台电脑：先在那台电脑上断开母盘，再给玩家建游戏盘"}, 409)
+            try:
+                res = orchestrator.create_player_clone(
+                    engine=body.get("engine", "zfs"),
+                    base_full_name=body.get("base_full_name", ""),
+                    player_name=body.get("player_name", ""),
+                    clone_name=body.get("clone_name", ""),
+                )
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            if res.get("ok") and res.get("volume_id"):
+                eng = body.get("engine", "zfs")
+                full = res["volume_id"].split(":", 1)[1]
+                dev = _vol_device(eng, full)
+                for _ in range(40):
+                    if os.path.exists(dev):
+                        break
+                    time.sleep(0.25)
+                fix_clone_identity(dev, full.split("/")[-1], f"Steam-{body.get('player_name', '')}")
+                shown = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("display_name") or ""))[:32]
+                store.upsert_volume_role(
+                    volume_id=res["volume_id"], role="clone", owner=shown or body.get("player_name", ""),
+                    display_name=f"{shown} 的游戏盘" if shown else "", parent_base=body.get("base_full_name", ""), notes="",
+                )
+            store.log_audit("create_player_clone", body.get("player_name", ""), "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/clones/refresh":
+            cv = _managed(body.get("engine", "zfs"), body.get("clone_full_name", ""))
+            bv = _managed(body.get("engine", "zfs"), body.get("base_full_name", ""))
+            if not cv or not bv or not cv.get("is_clone") or cv["id"] == bv["id"]:
+                return self._send_json({"ok": False, "error": "只能重置 GameVault 管理的克隆盘"}, 400)
+            force = bool(body.get("force", False))
+            if cv.get("block_name"):  # 在线检查由服务端按真实块设备判断，不信任前端传的值
+                guard = orchestrator.check_online_guard(cv["block_name"], force=force)
+                if guard["blocked"]:
+                    return self._send_json({"ok": False, "blocked": True, "error": guard["message"]}, 409)
+            clone_full = body.get("clone_full_name", "")
+            prefix = "zfs:" if body.get("engine") == "zfs" else "lvm:"
+            exp = next((e for e in store.list_exports() if e["volume_id"] == prefix + clone_full), None)
+            _export_hold.acquire()
+            try:
+                res = self._refresh_clone(body, clone_full, prefix, exp)
+            finally:
+                _export_hold.release()
+            store.log_audit("refresh_clone", body.get("clone_full_name", ""), "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/merge/run":
+            res = merger.start(force=bool(body.get("force")), reason="手动")
+            return self._send_json(res, 200 if res.get("ok") else 409)
+
+        if path == "/api/merge/import":
+            roots = body.get("roots") or {}
+            clean = {}
+            for name, pth in roots.items():
+                real = os.path.realpath(str(pth))
+                if not re.match(r"^/vol\d+/", real) or not os.path.isdir(real):
+                    return self._send_json({"ok": False, "error": f"目录不可用: {pth}"}, 400)
+                clean[str(name)[:32]] = real
+            if not clean:
+                return self._send_json({"ok": False, "error": "没有要导入的目录"}, 400)
+            res = merger.start(reason="从备份导入", import_roots=clean)
+            return self._send_json(res, 200 if res.get("ok") else 409)
+
+        if path == "/api/merge/schedule":
+            sch = {"enabled": bool(body.get("enabled")), "hour": max(0, min(23, int(body.get("hour", 4))))}
+            store.set_setting("merge_schedule", sch)
+            store.log_audit("merge_schedule", "system", "ok", f"enabled={sch['enabled']} hour={sch['hour']}")
+            return self._send_json({"ok": True, "schedule": sch})
+
+        if path == "/api/iscsi/export":
+            vol = _find_volume(body.get("volume_id", ""))
+            if not vol:
+                return self._send_json({"ok": False, "error": "找不到这块卷"}, 404)
+            if not (store.get_access(vol["id"]).get("initiators")) and not body.get("open"):
+                return self._send_json({"ok": False, "needs_open": True,
+                                        "error": "这块盘还没绑定电脑：不绑定的话，局域网里任何设备都能读写它"}, 409)
+            res = _export_volume(vol)
+            store.log_audit("iscsi_export", vol["name"], "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/iscsi/unexport":
+            iqn = body.get("iqn", "")
+            t = next((x for x in iscsi.list_targets() if x["iqn"] == iqn), None)
+            if t and t["active_clients"] and not body.get("force"):
+                return self._send_json({"ok": False, "error": "还有客户端在线，先让对方断开或强制执行"}, 409)
+            res = iscsi.unexport(iqn)
+            if res.get("multi_conn"):
+                return self._send_json(res, 409)
+            if res.get("ok"):
+                store.remove_export(iqn)
+            store.log_audit("iscsi_unexport", iqn.split(":")[-1], "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/benchmark/run":
+            dev = body.get("device_path", "")
+            vol = next((v for v in storage.get_unified_storage(store.get_volume_roles())["volumes"] if v["device_path"] == dev), None)
+            if not vol:
+                return self._send_json({"ok": False, "error": "只能测 GameVault 管理的游戏盘"}, 400)
+            eng = vol["engine"]
+            threading.Thread(target=bench.run_readonly_block_bench, args=(dev, eng), daemon=True).start()
+            return self._send_json({"ok": True, "message": "基准测试已在后台启动（只读无损，约需 8~10 秒）"})
+
+        return self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+
+_storage_notes: list = []
+
+
+def _migrate_lvm_tags() -> None:
+    """2.3.0 之前建的 LVM 游戏盘没有 gamevault 标签：数据库里记录过的盘（角色、导出、来源母盘）补上。"""
+    names = set()
+    for vid, r in (store.get_volume_roles() or {}).items():
+        if vid.startswith("lvm:"):
+            names.add(vid[4:])
+            if r.get("parent_base"):
+                names.add(r["parent_base"].replace("lvm:", ""))
+    for e in store.list_exports():
+        if e["volume_id"].startswith("lvm:"):
+            names.add(e["volume_id"][4:])
+    for n in sorted(names):
+        if re.match(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+$", n):
+            rc, out, _ = run_cmd(["lvs", "--noheadings", "-o", "lv_tags", n], timeout=15)
+            if rc == 0 and "gamevault" not in out.split(","):
+                run_cmd(["lvchange", "--addtag", "gamevault", n], timeout=30)
+
+
+def main() -> None:
+    global _storage_notes
+    try:
+        _storage_notes = system_check.activate_storage()
+        _migrate_lvm_tags()
+        if store.get_setting("bcache_tuning", False):
+            system_check.apply_bcache_tuning()
+    except Exception as e:  # noqa: BLE001
+        _storage_notes = [f"存储激活出错：{e}"]
+    metrics.start()
+    threading.Thread(target=_reconcile_loop, name="gv-reconcile", daemon=True).start()
+    threading.Thread(target=_merge_loop, name="gv-merge-sched", daemon=True).start()
+    # Kick off initial game scan in background on startup
+    _trigger_async_scan()
+
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), GameVaultHandler)
+    server.daemon_threads = True
+
+    def _shutdown(signum, _frame):
+        metrics.stop()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+    print(f"GameVault server listening on http://0.0.0.0:{PORT} (data={DATA_DIR})", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

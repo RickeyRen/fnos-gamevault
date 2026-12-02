@@ -1,0 +1,20 @@
+[
+  {
+    "stepTitle": "设置管理密码",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "GameVault 以管理员权限运行，可以创建、重建和删除游戏盘，所以网页需要登录。请设置一个至少 8 位的管理密码；以后可以在「应用设置」里重置。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_admin_password",
+        "label": "管理密码",
+        "rules": [
+          { "required": true, "message": "请输入管理密码" },
+          { "pattern": "^.{8,64}$", "message": "8–64 位" }
+        ]
+      }
+    ]
+  }
+]

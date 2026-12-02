@@ -1,0 +1,221 @@
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Activity,
+  Cable,
+  Gauge,
+  HardDrive,
+  Layers,
+  LayoutGrid,
+  Library as LibIcon,
+  Menu,
+  Monitor,
+  Moon,
+  ScrollText,
+  Settings2,
+  Sparkles,
+  Sun,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useState, type ComponentType } from "react";
+import { useData, useTheme, type ThemeMode } from "./lib/store";
+import { computeAlerts } from "./lib/derive";
+import { LiveDot, Segmented, spring } from "./ui/core";
+import { cn } from "./lib/format";
+import OverviewPage from "./pages/Overview";
+import VolumesPage from "./pages/Volumes";
+import BasePage from "./pages/Base";
+import LibraryPage from "./pages/Library";
+import ConnectPage from "./pages/Connect";
+import PerformancePage from "./pages/Performance";
+import DisksPage from "./pages/Disks";
+import LogsPage from "./pages/Logs";
+import SystemPage from "./pages/System";
+import SetupPage from "./pages/Setup";
+import { setupState } from "./lib/setup";
+
+export type PageKey = "setup" | "overview" | "volumes" | "base" | "library" | "connect" | "performance" | "disks" | "logs" | "system";
+
+interface NavItem {
+  key: PageKey;
+  label: string;
+  icon: LucideIcon;
+  color: string; // 苹果系统色图标底
+  page: ComponentType<{ go: (p: PageKey) => void }>;
+}
+
+const NAV: NavItem[] = [
+  { key: "setup", label: "开始使用", icon: Sparkles, color: "#ff9f0a", page: SetupPage },
+  { key: "overview", label: "总览", icon: LayoutGrid, color: "#0a84ff", page: OverviewPage },
+  { key: "volumes", label: "游戏盘", icon: Layers, color: "#5e5ce6", page: VolumesPage },
+  { key: "base", label: "合并", icon: HardDrive, color: "#ff9f0a", page: BasePage },
+  { key: "library", label: "游戏库", icon: LibIcon, color: "#ff375f", page: LibraryPage },
+  { key: "connect", label: "连接", icon: Cable, color: "#30d158", page: ConnectPage },
+  { key: "performance", label: "性能", icon: Gauge, color: "#64d2ff", page: PerformancePage },
+  { key: "disks", label: "硬盘", icon: Activity, color: "#bf5af2", page: DisksPage },
+  { key: "logs", label: "日志", icon: ScrollText, color: "#8e8e93", page: LogsPage },
+  { key: "system", label: "系统", icon: Settings2, color: "#636366", page: SystemPage },
+];
+
+function useHashRoute(): [PageKey, (p: PageKey) => void] {
+  const read = () => {
+    const h = location.hash.replace(/^#\/?/, "") as PageKey;
+    return NAV.some((n) => n.key === h) ? h : "overview";
+  };
+  const [page, setPage] = useState<PageKey>(read);
+  useEffect(() => {
+    const fn = () => setPage(read());
+    addEventListener("hashchange", fn);
+    return () => removeEventListener("hashchange", fn);
+  }, []);
+  const go = (p: PageKey) => {
+    if (p !== page) location.hash = `/${p}`;
+    scrollTo({ top: 0, behavior: "smooth" });
+  };
+  return [page, go];
+}
+
+export default function App() {
+  const [page, go] = useHashRoute();
+  const [mode, setMode] = useTheme();
+  const { overview, live, connected, error } = useData();
+  const [drawer, setDrawer] = useState(false);
+  const alerts = computeAlerts(overview, live);
+  const crit = alerts.filter((a) => a.level !== "info").length;
+  const cur = NAV.find((n) => n.key === page)!;
+  const Page = cur.page;
+  const setup = overview ? setupState(overview) : null;
+
+  // 第一次打开（还没有母盘）直接进向导
+  useEffect(() => {
+    if (setup && !setup.base && !location.hash) go("setup");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!setup, setup?.base]);
+
+  const navigate = (p: PageKey) => {
+    setDrawer(false);
+    go(p);
+  };
+
+  const sidebar = (
+    <nav className="flex h-full flex-col gap-1 p-3">
+      <div className="mb-4 flex items-center gap-2.5 px-2 pt-1">
+        <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[linear-gradient(145deg,#5e5ce6,#0a84ff)] text-white shadow-[0_4px_12px_rgba(10,132,255,.35)]">
+          <Monitor size={19} strokeWidth={2.2} />
+        </div>
+        <div>
+          <div className="text-[16px] font-bold tracking-[-0.02em]">GameVault</div>
+          <div className="text-[11px] text-label-2">v{overview?.app.version ?? "—"}</div>
+        </div>
+      </div>
+      {NAV.map((n) => {
+        const on = n.key === page;
+        const Icon = n.icon;
+        return (
+          <button
+            key={n.key}
+            onClick={() => navigate(n.key)}
+            className={cn("relative flex h-10 items-center gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
+          >
+            {on && (
+              <motion.span
+                layoutId="nav-pill"
+                transition={spring}
+                className="absolute inset-0 rounded-[12px] bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-white/12 dark:shadow-[inset_0_1px_0_rgba(255,255,255,.08)]"
+              />
+            )}
+            <span className="relative grid h-7 w-7 place-items-center rounded-[8px] text-white" style={{ background: n.color }}>
+              <Icon size={15} strokeWidth={2.3} />
+            </span>
+            <span className="relative flex-1">{n.label}</span>
+            {n.key === "setup" && setup && !setup.complete && (
+              <span className="relative h-2 w-2 rounded-full bg-orange" />
+            )}
+            {n.key === "overview" && crit > 0 && (
+              <span className="relative grid h-5 min-w-5 place-items-center rounded-full bg-red px-1.5 text-[11px] font-bold text-white">{crit}</span>
+            )}
+          </button>
+        );
+      })}
+      <div className="mt-auto flex flex-col gap-3 px-1 pb-1">
+        <div className="flex items-center gap-2 px-1 text-[12px] text-label-2">
+          <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
+          {connected ? "实时数据已连接" : error ? "后端不可达" : "正在连接…"}
+        </div>
+        <Segmented<ThemeMode>
+          id="theme"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "light", label: <Sun size={14} /> },
+            { value: "auto", label: "自动" },
+            { value: "dark", label: <Moon size={14} /> },
+          ]}
+        />
+      </div>
+    </nav>
+  );
+
+  return (
+    <div className="wash min-h-dvh">
+      {/* 桌面：悬浮玻璃侧栏 */}
+      <aside className="glass-strong fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</aside>
+
+      {/* 手机：顶栏 + 抽屉 */}
+      <header className="glass-strong sticky top-0 z-30 flex h-14 items-center gap-3 px-4 lg:hidden">
+        <button onClick={() => setDrawer(true)} className="grid h-9 w-9 place-items-center rounded-full bg-fill" aria-label="打开菜单">
+          <Menu size={18} />
+        </button>
+        <div className="text-[16px] font-bold">{cur.label}</div>
+        <div className="ml-auto">
+          <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
+        </div>
+      </header>
+      <AnimatePresence>
+        {drawer && (
+          <>
+            <motion.div className="fixed inset-0 z-40 bg-black/30 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDrawer(false)} />
+            <motion.aside
+              className="glass-strong fixed top-2 bottom-2 left-2 z-50 w-[248px] rounded-[26px] lg:hidden"
+              initial={{ x: -280 }}
+              animate={{ x: 0, transition: spring }}
+              exit={{ x: -280, transition: { duration: 0.2 } }}
+            >
+              <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭菜单">
+                <X size={16} />
+              </button>
+              {sidebar}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      <main className="mx-auto max-w-[1400px] px-4 pt-4 pb-10 lg:pl-[252px] lg:pr-6 lg:pt-6">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={page}
+            initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, y: -6, filter: "blur(4px)", transition: { duration: 0.14 } }}
+          >
+            <Page go={navigate} />
+          </motion.div>
+        </AnimatePresence>
+      </main>
+    </div>
+  );
+}
+
+/** 页头：大标题 + 右侧操作 */
+export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
+  return (
+    <div className="mb-1 flex flex-wrap items-end justify-between gap-3 px-1">
+      <div>
+        <h1 className="text-[30px] leading-tight font-bold tracking-[-0.03em] lg:text-[34px]">{title}</h1>
+        {sub && <p className="mt-0.5 text-[13.5px] text-label-2">{sub}</p>}
+      </div>
+      {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
+    </div>
+  );
+}

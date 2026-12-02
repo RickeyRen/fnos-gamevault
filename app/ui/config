@@ -1,0 +1,19 @@
+{
+  ".url": {
+    "gamevault.Application": {
+      "noDisplay": false,
+      "allUsers": false,
+      "fileTypes": [],
+      "control": {
+        "accessPerm": "readonly"
+      },
+      "title": "GameVault 游戏盘",
+      "desc": "共享 iSCSI 游戏盘与性能监控中心",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "18868",
+      "url": "/"
+    }
+  }
+}

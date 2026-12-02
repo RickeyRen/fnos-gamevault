@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- 设计令牌：Apple Liquid Glass ---------- */
+:root {
+  --bg: #e9eef6;
+  --bg-wash: radial-gradient(60% 70% at 12% 18%, #c3daff 0%, transparent 60%),
+    radial-gradient(55% 60% at 88% 10%, #ffd9ea 0%, transparent 60%),
+    radial-gradient(70% 70% at 70% 98%, #cdf3e7 0%, transparent 60%),
+    radial-gradient(50% 50% at 32% 82%, #e8e0ff 0%, transparent 60%);
+  --glass: rgba(255, 255, 255, 0.58);
+  --glass-strong: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.78);
+  --glass-hi: rgba(255, 255, 255, 0.95);
+  --glass-shadow: 0 10px 30px rgba(30, 40, 80, 0.1), 0 1px 3px rgba(30, 40, 80, 0.06);
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-2: rgba(120, 120, 128, 0.2);
+  --sep: rgba(60, 60, 67, 0.12);
+  --label: #1c1c1e;
+  --label-2: rgba(60, 60, 67, 0.62);
+  --label-3: rgba(60, 60, 67, 0.42);
+  --accent: #0a84ff;
+  --accent-ink: #0a66d8;
+  --green: #34c759;
+  --green-ink: #248a3d;
+  --orange: #ff9f0a;
+  --orange-ink: #c26a00;
+  --red: #ff3b30;
+  --red-ink: #d70015;
+  --pink: #ff2d55;
+  --indigo: #5e5ce6;
+  --teal: #30b0c7;
+  --cyan: #5ac8fa;
+  --yellow: #ffcc00;
+  --chart-grid: rgba(60, 60, 67, 0.1);
+  --chart-axis: rgba(60, 60, 67, 0.45);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #000000;
+  --bg-wash: none;
+  --glass: rgba(28, 28, 30, 0.82);
+  --glass-strong: rgba(44, 44, 46, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-hi: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --fill: rgba(120, 120, 128, 0.24);
+  --fill-2: rgba(120, 120, 128, 0.36);
+  --sep: rgba(84, 84, 88, 0.5);
+  --label: #f5f5f7;
+  --label-2: rgba(235, 235, 245, 0.62);
+  --label-3: rgba(235, 235, 245, 0.38);
+  --accent: #0a84ff;
+  --accent-ink: #4da3ff;
+  --green: #30d158;
+  --green-ink: #30d158;
+  --orange: #ff9f0a;
+  --orange-ink: #ffb340;
+  --red: #ff453a;
+  --red-ink: #ff6961;
+  --pink: #ff375f;
+  --indigo: #5e5ce6;
+  --teal: #40c8e0;
+  --cyan: #64d2ff;
+  --yellow: #ffd60a;
+  --chart-grid: rgba(235, 235, 245, 0.08);
+  --chart-axis: rgba(235, 235, 245, 0.4);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --color-label: var(--label);
+  --color-label-2: var(--label-2);
+  --color-label-3: var(--label-3);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-green: var(--green);
+  --color-green-ink: var(--green-ink);
+  --color-orange: var(--orange);
+  --color-orange-ink: var(--orange-ink);
+  --color-red: var(--red);
+  --color-red-ink: var(--red-ink);
+  --color-pink: var(--pink);
+  --color-indigo: var(--indigo);
+  --color-teal: var(--teal);
+  --color-cyan: var(--cyan);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-sep: var(--sep);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--label);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+.wash {
+  background: var(--bg-wash);
+}
+
+/* 玻璃面板 */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+}
+.glass-strong {
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(50px) saturate(190%);
+  backdrop-filter: blur(50px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 细滚动条 */
+.scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fill-2) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
