@@ -64,7 +64,7 @@
 
 **步骤**
 
-1. 从 [Releases](../../releases/latest) 下载 `gamevault.fpk`。
+1. 从 [Releases](../../releases) 下载 `gamevault.fpk`（目前是未签名的测试版，签名正式版发布后也在这里）。
 2. 飞牛「应用中心」→ 左下角「手动安装」→ 选择文件。
 3. 安装向导里设置管理密码（至少 8 位）。忘记了可以在「应用中心 → GameVault → 设置」里重置。
 4. 从飞牛桌面打开 GameVault，或浏览器访问 `http://<NAS IP>:18868`。
