@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { LockKeyhole, Monitor } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AUTH_EVENT, api } from "../lib/api";
 import { Button, Field, inputCls, spring } from "./core";
@@ -59,9 +59,7 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
         className="glass-strong w-full max-w-[380px] rounded-[28px] p-7"
       >
         <div className="mb-5 flex items-center gap-3">
-          <div className="grid h-11 w-11 place-items-center rounded-[13px] bg-[linear-gradient(145deg,#5e5ce6,#0a84ff)] text-white shadow-[0_4px_12px_rgba(10,132,255,.35)]">
-            <Monitor size={22} strokeWidth={2.2} />
-          </div>
+          <img src="./icon.svg" alt="" className="h-11 w-11 rounded-[11px] shadow-[0_4px_12px_rgba(10,132,255,.25)]" />
           <div>
             <div className="text-[19px] font-bold tracking-[-0.02em]">GameVault</div>
             <div className="text-[12.5px] text-label-2">{setup ? "首次使用：设置管理密码" : mode === "down" ? "连不上后端" : "请登录"}</div>

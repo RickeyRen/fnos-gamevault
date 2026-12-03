@@ -8,7 +8,6 @@ import {
   LayoutGrid,
   Library as LibIcon,
   Menu,
-  Monitor,
   Moon,
   ScrollText,
   Settings2,
@@ -100,9 +99,7 @@ export default function App() {
   const sidebar = (
     <nav className="flex h-full flex-col gap-1 p-3">
       <div className="mb-4 flex items-center gap-2.5 px-2 pt-1">
-        <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[linear-gradient(145deg,#5e5ce6,#0a84ff)] text-white shadow-[0_4px_12px_rgba(10,132,255,.35)]">
-          <Monitor size={19} strokeWidth={2.2} />
-        </div>
+        <img src="./icon.svg" alt="" className="h-9 w-9 shadow-[0_4px_12px_rgba(10,132,255,.25)] rounded-[9px]" />
         <div>
           <div className="text-[16px] font-bold tracking-[-0.02em]">GameVault</div>
           <div className="text-[11px] text-label-2">v{overview?.app.version ?? "—"}</div>

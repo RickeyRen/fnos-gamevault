@@ -35,13 +35,21 @@ from store import Store
 
 
 def _read_version() -> str:
-    """版本号以应用包的 manifest 为准（开发目录和飞牛安装目录里都在 server/../../manifest）。"""
-    try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "manifest"), encoding="utf-8") as f:
-            m = re.search(r"^version\s*=\s*(\S+)", f.read(), re.M)
-            return m.group(1) if m else "dev"
-    except OSError:
-        return "dev"
+    """版本号以应用包的 manifest 为准。
+
+    开发目录里在 server/../../manifest；飞牛上程序在 /vol1/@appcenter/gamevault（target 的真实路径），
+    manifest 在 /var/apps/gamevault/manifest，所以按 TRIM_APPNAME 再找一次。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    app = os.environ.get("TRIM_APPNAME") or "gamevault"
+    for path in (os.path.join(here, "..", "..", "manifest"), f"/var/apps/{app}/manifest"):
+        try:
+            with open(path, encoding="utf-8") as f:
+                m = re.search(r"^version\s*=\s*(\S+)", f.read(), re.M)
+            if m:
+                return m.group(1)
+        except OSError:
+            continue
+    return "dev"
 
 
 APP_VERSION = _read_version()
