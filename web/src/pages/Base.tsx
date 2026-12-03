@@ -57,16 +57,21 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
       await api.scanLibrary();
       toast("已开始扫描，约 1 分钟后预览会更新");
       setTimeout(load, 30_000);
+    } catch (e) {
+      toast((e as Error).message, true);
     } finally {
       setScanning(false);
     }
   };
   const setSchedule = async (enabled: boolean, hour: number) => {
-    const r = await api.mergeSchedule({ enabled, hour });
-    if (r.ok) {
-      toast(enabled ? `每天 ${hour}:00 自动合并` : "已关闭自动合并");
-      load();
+    try {
+      const r = await api.mergeSchedule({ enabled, hour });
+      if (r.ok === false) throw new Error(r.error || "保存失败");
+      toast(enabled ? `每天 ${String(hour).padStart(2, "0")}:00 自动合并` : "已关闭自动合并");
+    } catch (e) {
+      toast(`自动合并设置没保存：${(e as Error).message}`, true);
     }
+    load();
   };
 
   return (

@@ -6,6 +6,7 @@ import { PageHeader } from "../App";
 import { api } from "../lib/api";
 import { useData } from "../lib/store";
 import { useAction } from "../lib/useAction";
+import { useToast } from "../ui/overlay";
 import { fmtBytes, cn } from "../lib/format";
 import { INSTALL_KEY, pagePortal, playerId, setupState, type PlayerState } from "../lib/setup";
 import type { Overview, ZfsPool } from "../lib/types";
@@ -475,11 +476,16 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
   const s = setupState(o);
   const [name, setName] = useState("");
   const [auto, setAuto] = useState<boolean | null>(null);
+  const [hour, setHour] = useState(4);
+  const toast = useToast();
 
   useEffect(() => {
     api
       .merge()
-      .then((m) => setAuto(m.schedule.enabled))
+      .then((m) => {
+        setAuto(m.schedule.enabled);
+        setHour(m.schedule.hour);
+      })
       .catch(() => {});
   }, []);
 
@@ -494,8 +500,10 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
     if (r) {
       setName("");
       if (auto === false || auto === null) {
-        await api.mergeSchedule({ enabled: true, hour: 4 }).catch(() => {});
-        setAuto(true);
+        await api
+          .mergeSchedule({ enabled: true, hour })
+          .then(() => setAuto(true))
+          .catch(() => {});
       }
     }
   };
@@ -545,11 +553,15 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
           onChange={async (e) => {
             const v = e.target.checked;
             setAuto(v);
-            await api.mergeSchedule({ enabled: v, hour: 4 }).catch(() => {});
+            // 保留用户在「合并」页选的时间，不要每次都改回 4 点
+            await api.mergeSchedule({ enabled: v, hour }).catch((err: Error) => {
+              setAuto(!v);
+              toast(`自动合并设置没保存：${err.message}`, true);
+            });
           }}
         />
         <span>
-          每天凌晨 4 点自动<Term k="合并" />（推荐）
+          每天 {String(hour).padStart(2, "0")}:00 自动<Term k="合并" />（推荐）
           <span className="block text-[12.5px] text-label-2">只在所有人都没连着的时候进行；有人在玩就自动顺延。</span>
         </span>
       </label>
