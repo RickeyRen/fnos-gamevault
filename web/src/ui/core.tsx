@@ -202,6 +202,22 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
   );
 }
 
+/** 页面数据读取失败：说清楚原因并给重试按钮，不要一直转骨架 */
+export function LoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <Card>
+      <Empty title="数据没加载出来">
+        {error}
+        <div className="mt-3">
+          <Button size="sm" onClick={onRetry}>
+            重试
+          </Button>
+        </div>
+      </Empty>
+    </Card>
+  );
+}
+
 export function Skeleton({ className }: { className?: string }) {
   return (
     <motion.div

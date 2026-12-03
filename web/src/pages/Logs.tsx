@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
+import { useToast } from "../ui/overlay";
 import { fmtTime } from "../lib/format";
 import type { AuditItem } from "../lib/types";
 import { Badge, Button, Card, Empty, Page, Segmented, Skeleton } from "../ui/core";
@@ -26,10 +27,13 @@ export default function LogsPage(_: { go: (p: PageKey) => void }) {
   const [items, setItems] = useState<AuditItem[] | null>(null);
   const [f, setF] = useState<F>("all");
   const [loading, setLoading] = useState(false);
+  const toast = useToast();
   const load = async () => {
     setLoading(true);
     try {
       setItems((await api.audit()).items);
+    } catch (e) {
+      toast(`日志没加载出来：${(e as Error).message}`, true);
     } finally {
       setLoading(false);
     }

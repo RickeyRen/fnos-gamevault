@@ -6,7 +6,7 @@ import { PageHeader } from "../App";
 import { api, session } from "../lib/api";
 import type { Blueprint, SystemInfo } from "../lib/types";
 import { useAction } from "../lib/useAction";
-import { Badge, Button, Card, CardTitle, Field, Page, Skeleton, inputCls, useCopy } from "../ui/core";
+import { Badge, Button, Card, CardTitle, Field, LoadError, Page, Skeleton, inputCls, useCopy } from "../ui/core";
 import { useData } from "../lib/store";
 import { fmtBytes } from "../lib/format";
 import { Row, zfsPoolLabel } from "./Volumes";
@@ -16,12 +16,20 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
   const [bp, setBp] = useState<Blueprint | null>(null);
   const { busy, run } = useAction();
   const { overview: o } = useData();
-  const load = () => api.system().then(setSys).catch(() => {});
+  const [loadErr, setLoadErr] = useState("");
+  const load = () =>
+    api
+      .system()
+      .then((s) => {
+        setSys(s);
+        setLoadErr("");
+      })
+      .catch((e: Error) => setLoadErr(e.message));
   useEffect(() => {
     load();
     api.blueprint().then(setBp).catch(() => {});
   }, []);
-  if (!sys) return <Skeleton className="h-[60vh] rounded-[26px]" />;
+  if (!sys) return loadErr ? <LoadError error={loadErr} onRetry={load} /> : <Skeleton className="h-[60vh] rounded-[26px]" />;
   const feats = Object.entries(sys.features);
   // 飞牛「文件快照」会递归拍到放游戏盘的 ZFS 存储空间上
   const snapPools = (o?.storage.zfs.pools ?? [])

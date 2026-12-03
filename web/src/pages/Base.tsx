@@ -9,7 +9,7 @@ import { useToast } from "../ui/overlay";
 import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
 import { Modal } from "../ui/overlay";
-import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Skeleton, Spinner, inputCls, spring } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, inputCls, spring } from "../ui/core";
 
 export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const toast = useToast();
@@ -18,7 +18,18 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const [starting, setStarting] = useState(false);
   const [scanning, setScanning] = useState(false);
 
-  const load = useCallback(() => api.merge().then(setInfo).catch(() => {}), []);
+  const [loadErr, setLoadErr] = useState("");
+  const load = useCallback(
+    () =>
+      api
+        .merge()
+        .then((m) => {
+          setInfo(m);
+          setLoadErr("");
+        })
+        .catch((e: Error) => setLoadErr(e.message)),
+    [],
+  );
   useEffect(() => {
     load();
   }, [load]);
@@ -34,7 +45,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
     setWasRunning(running);
   }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!info) return <Skeleton className="h-[60vh] rounded-[26px]" />;
+  if (!info) return loadErr ? <LoadError error={loadErr} onRetry={load} /> : <Skeleton className="h-[60vh] rounded-[26px]" />;
   const clones = info.topology.clones ?? [];
   const blocked = info.online.length > 0;
 
