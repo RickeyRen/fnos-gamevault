@@ -9,11 +9,13 @@ import { setupState } from "../lib/setup";
 import { bytesParts, fmtBytes, fmtRate, rateParts, cn } from "../lib/format";
 import { Badge, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton, Stat, rise } from "../ui/core";
 import { ActivityRings, AreaChart, MiniBars, StackBar } from "../ui/charts";
+import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 
 const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
 
 export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, live, history } = useData();
+  const cacheSrc = cacheSource(o, live);
   const [range, setRange] = useState<Range>("live");
   const hist = useRangeHistory(range);
 
@@ -143,6 +145,23 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
           <BytesStat b={pool?.free_bytes ?? 0} />
         </Tile>
       </div>
+
+      {/* 缓存命中：此刻（完整的时间热力格在「性能」页） */}
+      {cacheSrc && (
+        <Card>
+          <CardTitle
+            sub={cacheSrc === "bcache" ? "bcache · NVMe 缓存 · 每格一批真实 IO" : "ZFS ARC + L2ARC · 每格一批真实 IO"}
+            right={
+              <Button size="sm" variant="ghost" onClick={() => go("performance")}>
+                历史 <ChevronRight size={14} />
+              </Button>
+            }
+          >
+            缓存命中
+          </CardTitle>
+          <CacheHeat live={live} hist={history} src={cacheSrc} range="live" compact />
+        </Card>
+      )}
 
       {/* 第三行：存储构成 + 告警 */}
       <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">

@@ -10,6 +10,7 @@ import { fmtBytes, fmtRate, fmtTime, cn } from "../lib/format";
 import type { BenchItem } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, inputCls } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
+import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 
 export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const { overview: o, live } = useData();
@@ -23,6 +24,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const bc = live.bcaches[0];
   const arc = live.zfs_arc;
   const nic = live.primary_nic;
+  const cacheSrc = cacheSource(o, live);
 
   // 默认显示：游戏卷 + bcache + md0
   const gameBlocks = o.storage.volumes.map((v) => v.block_name).filter(Boolean);
@@ -64,6 +66,23 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
         />
       </div>
 
+      {cacheSrc && (
+        <Card>
+          <CardTitle
+            sub={
+              cacheSrc === "bcache" && bc
+                ? `${bc.name} · NVMe 缓存 ${fmtBytes(bc.cache_size_bytes)}，已用 ${bc.cache_used_pct}% · 读写都算 · 命中率每 5 秒结算一次`
+                : arc
+                  ? `ARC ${fmtBytes(arc.size_bytes)}${arc.l2_size_bytes ? ` · L2ARC ${fmtBytes(arc.l2_size_bytes)}` : ""} · 内存或 NVMe 命中都算命中`
+                  : undefined
+            }
+          >
+            缓存命中
+          </CardTitle>
+          <CacheHeat live={live} hist={hist} src={cacheSrc} range={range} />
+        </Card>
+      )}
+
       <div className="grid gap-3.5 @pxl:grid-cols-2">
         <Card>
           <CardTitle sub="CPU 与内存占用">系统</CardTitle>
@@ -90,22 +109,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
             yFormatter={(v) => (v >= 1000 ? `${(v / 1024).toFixed(1)}G` : `${Math.round(v)}M`)}
           />
         </Card>
-        {bc && (
-          <Card>
-            <CardTitle sub={`${bc.name} · 缓存 ${fmtBytes(bc.cache_size_bytes)} · 顺序旁路 ${bc.sequential_cutoff_str}`}>bcache</CardTitle>
-            <AreaChart
-              labels={labels}
-              height={210}
-              unit="%"
-              series={[
-                { name: "命中率 5m", data: hist.map((m) => +(m.bcaches[0]?.hit_ratio_5m_pct ?? 0).toFixed(1)), color: "#30d158" },
-                { name: "缓存已用", data: hist.map((m) => +(m.bcaches[0]?.cache_used_pct ?? 0).toFixed(1)), color: "#ff9f0a", area: false },
-              ]}
-              yFormatter={(v) => `${Math.round(v)}%`}
-            />
-          </Card>
-        )}
-        <Card className={bc ? "" : "@pxl:col-span-2"}>
+        <Card className="@pxl:col-span-2">
           <CardTitle
             sub="读 + 写"
             right={

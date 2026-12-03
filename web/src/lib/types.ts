@@ -184,6 +184,8 @@ export interface Metrics {
   iscsi_io_summary: { read_mbs: number; write_mbs: number; iops: number };
   zfs_arc: ArcStats | null;
   bcaches: Bcache[];
+  /** 每秒缓存命中 / 未命中次数；第一个采样点或计数器重置时为 null */
+  cache_io?: { bcache: { hit: number; miss: number } | null; zfs: { mem: number; l2: number; miss: number } | null };
   scan_running?: boolean;
   benchmark_running?: boolean;
 }

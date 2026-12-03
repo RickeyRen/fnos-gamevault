@@ -6,7 +6,7 @@ import glob
 import os
 import threading
 import time
-from typing import Any, Deque, Dict, List, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from storage_engine import StorageEngine, _read_text, run_cmd
 
@@ -24,6 +24,8 @@ class MetricsCollector:
         self._prev_cpu: Tuple[int, int] = (0, 0)
         self._prev_net: Dict[str, Tuple[int, int, int, int, int, int]] = {}
         self._prev_blk: Dict[str, Tuple[int, int, int, int, int, int]] = {}
+        self._prev_cache: Dict[str, Tuple[int, ...]] = {}
+        self._bc_ratio: Optional[float] = None  # bcache 最近一次结算的命中率
         self._nic_meta: Dict[str, Dict[str, Any]] = {}
         self._meta_ts = 0.0
         # 降采样历史：1 小时用 10 秒桶，24 小时用 1 分钟桶
@@ -103,6 +105,13 @@ class MetricsCollector:
                 nb[k] = avg(lambda x: ((x.get("blocks") or {}).get(name) or {}).get(k, 0))
             blocks[name] = nb
         out["blocks"] = blocks
+        cio: Dict[str, Any] = {}
+        for src, keys in (("bcache", ("hit", "miss")), ("zfs", ("mem", "l2", "miss"))):
+            if (last.get("cache_io") or {}).get(src) is not None:
+                cio[src] = {k: avg(lambda x: (((x.get("cache_io") or {}).get(src)) or {}).get(k, 0)) for k in keys}
+            else:
+                cio[src] = None
+        out["cache_io"] = cio
         io = {}
         for k in ("read_mbs", "write_mbs", "iops"):
             io[k] = avg(lambda x: (x.get("iscsi_io_summary") or {}).get(k, 0))
@@ -276,6 +285,8 @@ class MetricsCollector:
         zfs_arc = self.storage.get_zfs_arc_stats()
         bcaches = self.storage._get_bcache_devices()
 
+        cache_io = self._cache_io(zfs_arc, dt, blocks)
+
         self._prev_ts = now
         return {
             "ts": int(now),
@@ -291,4 +302,46 @@ class MetricsCollector:
             },
             "zfs_arc": zfs_arc,
             "bcaches": bcaches,
+            "cache_io": cache_io,
         }
+
+    def _rate(self, key: str, cur: Tuple[int, ...], dt: float) -> Optional[List[float]]:
+        """累计计数器 → 每秒增量。第一次、计数器回绕（重启、设备重建）时返回 None。"""
+        prev = self._prev_cache.get(key)
+        self._prev_cache[key] = cur
+        if prev is None or len(prev) != len(cur) or any(c < p for c, p in zip(cur, prev)):
+            return None
+        return [round((c - p) / dt, 1) for c, p in zip(cur, prev)]
+
+    def _cache_io(self, arc: Dict[str, Any], dt: float, blocks: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """每秒缓存命中 / 未命中次数，给「缓存命中」热力格用。
+
+        bcache：stats_total 的命中计数内核每 5 秒才结算一次，按秒取差值会是「0、0、0、0、一大坨」。
+        所以每秒 IO 次数取 bcache 设备自己的块设备计数（真正每秒更新），再按最近一次结算的命中率拆成命中 / 未命中，
+        比例最多滞后 5 秒。读写都算；被顺序旁路的 IO 按它实际有没有在缓存里算。
+        ZFS：ARC 命中 = 内存命中；ARC 未命中里 L2ARC 命中的是 NVMe 命中，剩下的才真正落到机械盘。"""
+        out: Dict[str, Any] = {"bcache": None, "zfs": None}
+        tot = [0, 0]
+        seen = False
+        for d in glob.glob("/sys/block/bcache*/bcache/stats_total"):
+            v = [int(_read_text(os.path.join(d, f), "0") or 0)
+                 for f in ("cache_hits", "cache_bypass_hits", "cache_misses", "cache_bypass_misses")]
+            tot[0] += v[0] + v[1]
+            tot[1] += v[2] + v[3]
+            seen = True
+        if seen:
+            prev = self._prev_cache.get("bcache")
+            self._prev_cache["bcache"] = tuple(tot)
+            if prev and tot[0] >= prev[0] and tot[1] >= prev[1]:
+                dh, dm = tot[0] - prev[0], tot[1] - prev[1]
+                if dh + dm > 0:
+                    self._bc_ratio = dh / (dh + dm)
+            n = sum(b["read_iops"] + b["write_iops"] for k, b in blocks.items() if k.startswith("bcache"))
+            if self._bc_ratio is not None or n == 0:
+                ratio = self._bc_ratio if self._bc_ratio is not None else 1.0
+                out["bcache"] = {"hit": round(n * ratio, 1), "miss": round(n * (1 - ratio), 1)}
+        if arc:
+            r = self._rate("zfs", (arc.get("hits", 0), arc.get("misses", 0), arc.get("l2_hits", 0)), dt)
+            if r:
+                out["zfs"] = {"mem": r[0], "l2": r[2], "miss": max(0.0, round(r[1] - r[2], 1))}
+        return out
