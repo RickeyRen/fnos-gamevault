@@ -256,7 +256,7 @@ export function CacheHeat({ live, hist, src, range, compact = false }: { live: M
           {now ? (n ? `此刻每秒 ${fmtN(n)} 次 IO · 命中 ${fmtN(now.hit)} · 未命中 ${fmtN(now.miss)}` : "此刻没有读写") : "正在等第二个采样点…"}
         </span>
       </div>
-      <LiveStrip sample={now} ts={live?.ts ?? 0} rows={compact ? 5 : 7} />
+      <LiveStrip sample={now} ts={live?.ts ?? 0} rows={compact ? 8 : 12} />
       {!compact && (
         <>
           <div className="mt-1 mb-3 flex justify-between text-[11px] text-label-3">
