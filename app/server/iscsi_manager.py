@@ -402,7 +402,9 @@ class IscsiManager:
             live = self.read_access(iqn)
             want = sorted(dict.fromkeys(access.get("initiators") or []))
             if (bool(want) == live["open"]) or (want and sorted(live["initiators"]) != want) or (bool(access.get("chap_user")) != live["chap"]) \
-                    or live.get("chap_stale"):
+                    or (access.get("chap_user") and live.get("chap_stale")):
+                # 只有启用 CHAP 时才看凭据是不是旧版写坏的：没开 CHAP 时内核里的凭据可能就是一个换行（读出来 "\n\n"），
+                # 而写空串到不了内核、改不掉，以前会每 30 秒「修」一次、刷一条日志并触发一次 saveconfig
                 if not self._apply_access_dir(tdir, access):
                     fixed.append("访问控制")
         if fixed:
