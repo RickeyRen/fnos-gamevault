@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AUTH_EVENT, api } from "../lib/api";
+import { AUTH_EVENT, api, session } from "../lib/api";
 import { Button, Field, inputCls, spring } from "./core";
 
 type State = "loading" | "setup" | "login" | "ok" | "down";
@@ -12,6 +12,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const check = useCallback(async () => {
     try {
       const s = await api.authStatus();
+      session.gateway = !!s.gateway;
       setState(!s.configured ? "setup" : s.authed ? "ok" : "login");
     } catch {
       setState("down");

@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Copy, KeyRound, LogOut, Network, Wrench, X
 import { useEffect, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { api } from "../lib/api";
+import { api, session } from "../lib/api";
 import type { Blueprint, SystemInfo } from "../lib/types";
 import { useAction } from "../lib/useAction";
 import { Badge, Button, Card, CardTitle, Field, Page, Skeleton, inputCls, useCopy } from "../ui/core";
@@ -38,9 +38,11 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
         title="系统"
         sub="环境自检、缓存参数、网卡建议和管理密码"
         right={
-          <Button icon={<LogOut size={15} />} onClick={async () => { await api.logout().catch(() => {}); location.reload(); }}>
-            退出登录
-          </Button>
+          session.gateway ? undefined : (
+            <Button icon={<LogOut size={15} />} onClick={async () => { await api.logout().catch(() => {}); location.reload(); }}>
+              退出登录
+            </Button>
+          )
         }
       />
 

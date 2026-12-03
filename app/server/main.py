@@ -8,11 +8,13 @@ import re
 import secrets
 import signal
 import socket
+import socketserver
 import sys
 import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Dict, Optional
 from urllib.parse import parse_qs, quote, urlparse
 
 SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -438,15 +440,20 @@ class GameVaultHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    via_gateway = False  # 经飞牛统一网关（unix socket）进来的请求，见 GatewayHandler
+
     def _ip(self) -> str:
+        if self.via_gateway:
+            fwd = (self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            return fwd or "gateway"
         return self.client_address[0] if self.client_address else ""
 
     def _token(self):
         return Auth.token_from(self.headers.get("Cookie", ""))
 
     def _gate(self, path: str) -> bool:
-        """返回 True 表示已拦截（未登录）。"""
-        if not path.startswith("/api/") or path in PUBLIC_API:
+        """返回 True 表示已拦截（未登录）。经网关来的请求飞牛已校验过登录且确认是管理员。"""
+        if self.via_gateway or not path.startswith("/api/") or path in PUBLIC_API:
             return False
         if auth.valid(self._token()):
             return False
@@ -465,7 +472,13 @@ class GameVaultHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin") or ""
         if origin and origin != "null":
             hosts = {(self.headers.get(h) or "").split(",")[0].strip().lower() for h in ("Host", "X-Forwarded-Host")}
-            if urlparse(origin).netloc.lower() not in hosts - {""}:
+            hosts -= {""}
+            o = urlparse(origin)
+            if self.via_gateway:
+                # 飞牛网关转发时 Host 不带端口（页面在 :5666 / :5667 或域名上），只比主机名
+                if (o.hostname or "") not in {urlparse("//" + h).hostname for h in hosts}:
+                    return True
+            elif o.netloc.lower() not in hosts:
                 return True
         return False
 
@@ -497,6 +510,8 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/status":
+            if self.via_gateway:
+                return self._send_json({"configured": True, "authed": True, "gateway": True})
             return self._send_json({"configured": auth.configured(), "authed": auth.valid(self._token())})
 
         if path == "/api/health":
@@ -958,6 +973,74 @@ class GameVaultHandler(BaseHTTPRequestHandler):
 _storage_notes: list = []
 
 
+GATEWAY_PREFIX = "/app/gamevault"
+
+
+class GatewayHandler(GameVaultHandler):
+    """飞牛统一网关：用户在飞牛桌面打开应用时，请求走 http://<飞牛地址>/app/gamevault/...，
+    飞牛校验登录后原样（带前缀）转发到 ${TRIM_APPDEST}/app.sock，并附上 X-Trim-Isadmin 等头。
+
+    好处：和飞牛同源（不用嵌另一个端口），域名 / HTTPS / 远程访问都能打开，也不用再登录一次。
+    这里去掉前缀后交给原来的处理逻辑；只放行飞牛管理员（GameVault 以 root 管理块设备）。"""
+
+    via_gateway = True
+
+    def address_string(self) -> str:
+        return "gateway"
+
+    def _reply(self, code: int, body: bytes = b"", headers: Optional[Dict[str, str]] = None) -> None:
+        self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        p = self.path
+        if p == GATEWAY_PREFIX or p.startswith(GATEWAY_PREFIX + "?"):
+            # 不带结尾斜杠时页面里的相对路径会解析错，补上
+            self._reply(308, headers={"Location": GATEWAY_PREFIX + "/" + p[len(GATEWAY_PREFIX):]})
+            return False
+        if p.startswith(GATEWAY_PREFIX + "/"):
+            self.path = p[len(GATEWAY_PREFIX):]
+        if (self.headers.get("X-Trim-Isadmin") or "").lower() != "true":
+            msg = "GameVault 只对飞牛管理员开放。".encode("utf-8")
+            self._reply(403, msg, {"Content-Type": "text/plain; charset=utf-8"})
+            return False
+        return True
+
+
+class GatewayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def get_request(self):
+        conn, _ = super().get_request()
+        return conn, ("gateway", 0)
+
+
+def _start_gateway() -> Optional[GatewayServer]:
+    """在 ${TRIM_APPDEST}/app.sock 上监听（ui/config 里 gatewaySocket 声明的位置）；不在飞牛上就不开。"""
+    app_dir = os.environ.get("GAMEVAULT_APP_DIR") or os.environ.get("TRIM_APPDEST") or ""
+    if not app_dir or not os.path.isdir(app_dir):
+        return None
+    path = os.path.join(app_dir, "app.sock")
+    try:
+        if os.path.exists(path):
+            os.unlink(path)
+        srv = GatewayServer(path, GatewayHandler)
+        os.chmod(path, 0o660)
+    except OSError as e:
+        print(f"统一网关 socket 启动失败：{e}", flush=True)
+        return None
+    threading.Thread(target=srv.serve_forever, name="gv-gateway", daemon=True).start()
+    print(f"GameVault gateway listening on {path} ({GATEWAY_PREFIX}/)", flush=True)
+    return srv
+
+
 def _migrate_lvm_tags() -> None:
     """2.3.0 之前建的 LVM 游戏盘没有 gamevault 标签：数据库里记录过的盘（角色、导出、来源母盘）补上。"""
     names = set()
@@ -993,10 +1076,13 @@ def main() -> None:
 
     server = ThreadingHTTPServer(("0.0.0.0", PORT), GameVaultHandler)
     server.daemon_threads = True
+    gateway = _start_gateway()
 
     def _shutdown(signum, _frame):
         metrics.stop()
         threading.Thread(target=server.shutdown, daemon=True).start()
+        if gateway:
+            threading.Thread(target=gateway.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)

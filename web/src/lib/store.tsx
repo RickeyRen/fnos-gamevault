@@ -50,7 +50,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout>;
     const open = () => {
-      es = new EventSource("/api/stream/metrics");
+      es = new EventSource("api/stream/metrics");
       es.onopen = () => setConnected(true);
       es.onmessage = (ev) => {
         try {
