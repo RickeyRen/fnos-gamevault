@@ -88,7 +88,7 @@ function Step({
       <AnimatePresence initial={false}>
         {open && state !== "locked" && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1, transition: spring }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="pt-4 text-[13.5px] leading-relaxed sm:pl-[50px]">{children}</div>
+            <div className="pt-4 text-[13.5px] leading-relaxed @psm:pl-[50px]">{children}</div>
           </motion.div>
         )}
       </AnimatePresence>

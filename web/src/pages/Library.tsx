@@ -68,7 +68,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
             <Card hover>
               <div className="text-[12.5px] font-semibold text-label-2">游戏</div>
               <div className="mt-1 text-[32px] font-bold tracking-[-0.03em] tnum">{s.total_unique_games}</div>
@@ -90,7 +90,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
             </Card>
           </div>
 
-          <div className="grid gap-3.5 xl:grid-cols-[360px_1fr]">
+          <div className="grid gap-3.5 @pxl:grid-cols-[360px_1fr]">
             <Card>
               <CardTitle sub="按共享状态">分布</CardTitle>
               <DonutChart items={counts} height={200} center={`${s.total_unique_games}`} />
@@ -154,7 +154,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1, transition: { delay: Math.min(i, 20) * 0.02 } }}
                       onClick={() => setOpen(isOpen ? null : g.key)}
-                      className="grid w-full items-center gap-3 px-5 py-3 text-left hover:bg-fill md:grid-cols-[minmax(0,1fr)_120px_140px_100px_20px]"
+                      className="grid w-full items-center gap-3 px-5 py-3 text-left hover:bg-fill @pmd:grid-cols-[minmax(0,1fr)_120px_140px_100px_20px]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <img
@@ -177,16 +177,16 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                         {fmtBytes(g.size_bytes)}
                         {g.size_estimated && <span className="text-label-3">≈</span>}
                       </div>
-                      <motion.span animate={{ rotate: isOpen ? 180 : 0 }} className="hidden text-label-3 md:block">
+                      <motion.span animate={{ rotate: isOpen ? 180 : 0 }} className="hidden text-label-3 @pmd:block">
                         <ChevronDown size={16} />
                       </motion.span>
                     </motion.button>
                     <AnimatePresence initial={false}>
                       {isOpen && (
                         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-                          <div className="grid gap-2 px-5 pb-4 md:pl-[122px]">
+                          <div className="grid gap-2 px-5 pb-4 @pmd:pl-[122px]">
                             {g.instances.map((ins) => (
-                              <div key={ins.volume_id + ins.install_path} className="grid gap-1 rounded-[14px] bg-fill px-4 py-2.5 text-[12.5px] sm:grid-cols-[1fr_auto_auto] sm:gap-4">
+                              <div key={ins.volume_id + ins.install_path} className="grid gap-1 rounded-[14px] bg-fill px-4 py-2.5 text-[12.5px] @psm:grid-cols-[1fr_auto_auto] @psm:gap-4">
                                 <span className="font-semibold">
                                   {ins.owner || "—"} <span className="font-normal text-label-2">· {ins.volume_name}</span>
                                 </span>

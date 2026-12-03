@@ -90,7 +90,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       )}
 
       {/* 第一行：吞吐图 + 三环 */}
-      <div className="grid gap-3.5 xl:grid-cols-[1fr_340px]">
+      <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
         <Card>
           <div className="mb-1 flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -109,9 +109,9 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             </div>
           </div>
           {hist.length > 1 ? (
-            <AreaChart series={series} labels={labels} height={248} yFormatter={(v) => (v >= 1000 ? `${(v / 1024).toFixed(1)}G` : `${Math.round(v)}M`)} />
+            <AreaChart series={series} labels={labels} height={210} yFormatter={(v) => (v >= 1000 ? `${(v / 1024).toFixed(1)}G` : `${Math.round(v)}M`)} />
           ) : (
-            <Skeleton className="h-[248px]" />
+            <Skeleton className="h-[210px]" />
           )}
         </Card>
 
@@ -129,7 +129,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       </div>
 
       {/* 第二行：四个指标 */}
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
         <Tile label="在线玩家" accent="#ff375f">
           <Stat value={online} unit={`/ ${players.length} 人`} />
         </Tile>
@@ -145,7 +145,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       </div>
 
       {/* 第三行：存储构成 + 告警 */}
-      <div className="grid gap-3.5 xl:grid-cols-[1fr_400px]">
+      <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">
         <Card>
           <CardTitle
             sub={pool ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : undefined}
@@ -162,7 +162,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <span className="text-[13px] text-label-2">已用，共 {fmtBytes(poolSize)}</span>
           </div>
           <StackBar segments={segs} total={poolSize} height={26} />
-          <div className="mt-4 grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+          <div className="@container mt-4"><div className="grid gap-x-6 gap-y-2.5 @psm:grid-cols-2">
             {segs.map((s) => (
               <div key={s.key} className="flex items-center gap-2.5 text-[13px]">
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
@@ -175,7 +175,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
               <span className="flex-1">可用</span>
               <span className="tnum font-semibold text-label-2">{fmtBytes(Math.max(0, poolSize - used))}</span>
             </div>
-          </div>
+          </div></div>
           {o.library && (
             <div className="mt-4 flex items-center gap-3 rounded-[16px] bg-[color-mix(in_srgb,var(--green)_10%,transparent)] px-4 py-3">
               <Sparkles size={18} className="text-green" />
@@ -224,9 +224,9 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
         <Users size={17} className="text-label-2" />
         <span className="text-[17px] font-bold tracking-[-0.02em]">玩家</span>
       </motion.div>
-      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3.5 @psm:grid-cols-2 @[60rem]:grid-cols-3">
         {players.length === 0 && (
-          <Card className="sm:col-span-2 xl:col-span-3">
+          <Card className="@psm:col-span-2 @[60rem]:col-span-3">
             <div className="py-6 text-center text-[13px] text-label-2">还没有分配给玩家的游戏盘，去「游戏盘」页设置角色和归属</div>
           </Card>
         )}
@@ -250,9 +250,9 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
               <div className="mt-4 flex items-end justify-between gap-3">
                 <div>
                   <div className="text-[11.5px] text-label-2">当前速率</div>
-                  <div className="text-[22px] font-bold tracking-[-0.02em] tnum">{fmtRate(p.rateMbs)}</div>
+                  <div className="text-[22px] font-bold tracking-[-0.02em] whitespace-nowrap tnum">{fmtRate(p.rateMbs)}</div>
                 </div>
-                <div className="w-[55%]">
+                <div className="min-w-0 max-w-[55%] flex-1">
                   <MiniBars values={spark} color={color} height={44} bars={24} />
                 </div>
               </div>
@@ -320,11 +320,11 @@ function OverviewSkeleton() {
   return (
     <div className="flex flex-col gap-3.5">
       <Skeleton className="h-12 w-60" />
-      <div className="grid gap-3.5 xl:grid-cols-[1fr_340px]">
+      <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
         <Skeleton className="h-[340px] rounded-[26px]" />
         <Skeleton className="h-[340px] rounded-[26px]" />
       </div>
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-[104px] rounded-[26px]" />
         ))}

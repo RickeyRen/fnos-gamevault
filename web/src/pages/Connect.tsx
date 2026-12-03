@@ -79,7 +79,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader title="连接" sub="iSCSI Target、在线会话和网络调优" />
 
-      <div className="grid gap-3.5 lg:grid-cols-3">
+      <div className="grid gap-3.5 @plg:grid-cols-3">
         <Card hover>
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-label-2">
             <Server size={15} /> Target
@@ -119,7 +119,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
         {targets.length === 0 ? (
           <Empty icon={<Server size={34} />} title="还没有导出任何游戏盘">在「游戏盘」页点卷右侧的链接图标，把它导出为 iSCSI 磁盘</Empty>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 @pmd:grid-cols-2">
             {targets.map((t, i) => {
               const vol = t.luns[0] && volOf(t.luns[0].block_name);
               const on = t.active_clients.length > 0;
@@ -183,7 +183,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
         {!tuning ? (
           <Skeleton className="h-40" />
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 @plg:grid-cols-2">
             <div>
               <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
                 <Check ok={!!ringOk} /> 网卡 Ring Buffer <span className="font-normal text-label-2">（{tuning.primary_nic}）</span>

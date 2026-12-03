@@ -94,7 +94,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
         </Card>
       ) : (
         <>
-          <div className="grid gap-3.5 xl:grid-cols-[1fr_340px]">
+          <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
             <FlowCard base={info.topology.base ?? ""} clones={clones} running={running} progress={info.state.progress} />
             <ScheduleCard schedule={info.schedule} onChange={setSchedule} last={info.history[0]} />
           </div>
@@ -196,7 +196,7 @@ function Node({ color, title, sub }: { color: string; title: string; sub: string
 
 function Flow({ on }: { on: boolean }) {
   return (
-    <div className="relative flex w-10 items-center justify-center text-label-3 sm:w-16">
+    <div className="relative flex w-10 items-center justify-center text-label-3 @psm:w-16">
       <div className="h-[2px] w-full rounded-full bg-sep" />
       {on &&
         [0, 1, 2].map((i) => (
@@ -287,7 +287,7 @@ function RunCard({ info }: { info: MergeInfo }) {
 
 function GameRow({ g, i }: { g: MergeInfo["preview"][number]; i: number }) {
   return (
-    <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid items-center gap-3 rounded-[14px] bg-fill px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
+    <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid items-center gap-3 rounded-[14px] bg-fill px-3 py-2 @psm:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
       <div className="flex min-w-0 items-center gap-3">
         <img src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`} alt="" loading="lazy" className="h-[30px] w-[80px] shrink-0 rounded-[7px] object-cover" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
         <span className="truncate text-[13.5px] font-semibold">{g.name}</span>
@@ -381,7 +381,7 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
       ) : (
         <div className="grid gap-2.5">
           {rows.map((r, i) => (
-            <div key={i} className="grid items-center gap-2 sm:grid-cols-[140px_minmax(0,1fr)_auto_auto]">
+            <div key={i} className="grid items-center gap-2 @psm:grid-cols-[140px_minmax(0,1fr)_auto_auto]">
               <input className={inputCls} value={r.name} placeholder="来源名" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
               <div className="truncate rounded-[12px] bg-fill px-3 py-2 text-[13px]">{r.path || <span className="text-label-3">未选择目录</span>}</div>
               <Button size="sm" icon={<Folder size={13} />} onClick={() => setPicking(i)}>选择</Button>

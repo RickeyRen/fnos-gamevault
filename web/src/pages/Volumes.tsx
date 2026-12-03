@@ -68,7 +68,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
       />
 
       {/* 池 */}
-      <div className="grid gap-3.5 md:grid-cols-2">
+      <div className="grid gap-3.5 @pmd:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
         {(eng !== "zfs" ? thinPools : []).map((p) => (
           <Card key={p.name}>
             <CardTitle sub={`${p.vg}/${p.lv} · chunk ${fmtBytes(p.chunk_size)}`} right={<Badge t="indigo">LVM-thin</Badge>}>
@@ -108,7 +108,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0, transition: { delay: i * 0.035 } }}
                   exit={{ opacity: 0 }}
-                  className="grid items-center gap-x-4 gap-y-2 border-t border-sep px-5 py-3.5 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
+                  className="grid items-center gap-x-4 gap-y-2 border-t border-sep px-5 py-3.5 @pmd:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] @[60rem]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -120,9 +120,9 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       {v.origin && ` · 源自 ${v.origin.split("/").pop()}`}
                     </div>
                   </div>
-                  <div className="text-[13px]">
+                  <div className="min-w-0 text-[13px]">
                     <div className="font-medium">{v.owner || <span className="text-label-3">未分配</span>}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-label-2">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-label-2">
                       {t ? (
                         <>
                           <LiveDot on={online} />
@@ -134,7 +134,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       {t && <AccessBadge e={o.iscsi.exports.find((x) => x.iqn === t.iqn)} />}
                     </div>
                   </div>
-                  <div>
+                  <div className="@pmd:col-span-2 @[60rem]:col-span-1">
                     <div className="mb-1 flex justify-between text-[12px] text-label-2">
                       <span className="tnum">
                         {fmtBytes(v.used_bytes)} / {fmtBytes(v.logical_size_bytes)}
@@ -143,7 +143,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                     </div>
                     <Bar pct={pct} color={pct > 90 ? "var(--red)" : pct > 75 ? "var(--orange)" : "var(--accent)"} />
                   </div>
-                  <div className="flex flex-wrap gap-1.5 md:justify-end">
+                  <div className="flex flex-wrap gap-1.5 @pmd:col-start-3 @pmd:row-span-2 @pmd:row-start-1 @pmd:justify-end @[60rem]:col-start-4 @[60rem]:row-span-1">
                     <IconBtn title="设置角色和归属" onClick={() => setModal({ kind: "role", vol: v })}>
                       <Pencil size={15} />
                     </IconBtn>
@@ -193,7 +193,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       <Trash2 size={15} />
                     </IconBtn>
                   </div>
-                  {v.warnings.length > 0 && <div className="text-[12px] text-orange-ink md:col-span-4">⚠ {v.warnings.join("；")}</div>}
+                  {v.warnings.length > 0 && <div className="text-[12px] text-orange-ink @pmd:col-span-3 @[60rem]:col-span-4">⚠ {v.warnings.join("；")}</div>}
                 </motion.div>
               );
             })}
@@ -281,7 +281,7 @@ function RoleModal({ vol, bases, onClose }: { vol?: Volume; bases: Volume[]; onC
             options={["base", "clone", "private", "standalone"].map((r) => ({ value: r, label: roleLabel(r) }))}
           />
         </Field>
-        <div className="grid gap-3.5 sm:grid-cols-2">
+        <div className="grid gap-3.5 @psm:grid-cols-2">
           <Field label="玩家">
             <input className={inputCls} value={form.owner} onChange={set("owner")} placeholder="玩家名字" />
           </Field>
@@ -661,7 +661,7 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
             飞牛会把游戏盘一起拍进快照且默认不删，玩家盘改得越多，被快照占住的空间越大。建议游戏单独用一个存储空间，并在「文件快照」里关掉它的计划。
           </div>
         )}
-        <div className="grid gap-3.5 sm:grid-cols-2">
+        <div className="grid gap-3.5 @psm:grid-cols-2">
           <Field label="名称" hint="字母、数字、_ 或 -">
             <input className={inputCls} value={nm} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -727,7 +727,7 @@ function CreateCloneModal({ open, onClose }: { open: boolean; onClose: () => voi
               ))}
             </select>
           </Field>
-          <div className="grid gap-3.5 sm:grid-cols-2">
+          <div className="grid gap-3.5 @psm:grid-cols-2">
             <Field label="玩家" hint="字母、数字、_ 或 -">
               <input className={inputCls} value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="如 xiaoming" />
             </Field>

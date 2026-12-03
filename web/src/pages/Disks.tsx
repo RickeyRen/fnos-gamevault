@@ -59,7 +59,7 @@ export default function DisksPage(_: { go: (p: PageKey) => void }) {
       />
 
       {/* 阵列 / 缓存 / 池 */}
-      <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3.5 @pmd:grid-cols-2 @pxl:grid-cols-3">
         {md.map((m) => (
           <Card key={m.name}>
             <CardTitle sub={`${m.level.toUpperCase()} · ${m.members.length} 块盘`} right={<Badge t={m.state.includes("active") || m.state === "clean" ? "green" : "red"}>{m.state}</Badge>}>
@@ -122,7 +122,7 @@ export default function DisksPage(_: { go: (p: PageKey) => void }) {
         </Card>
       )}
 
-      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3.5 @psm:grid-cols-2 @plg:grid-cols-3 @[64rem]:grid-cols-4">
         {list.map((d, i) => {
           const bad = d.health && d.health !== "PASSED" && d.health !== "OK";
           const role = roleOf(d);

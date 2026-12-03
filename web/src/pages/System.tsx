@@ -90,7 +90,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
         </Card>
       )}
 
-      <div className="grid gap-3.5 xl:grid-cols-2">
+      <div className="grid gap-3.5 @pxl:grid-cols-2">
         <Card>
           <CardTitle sub="这台飞牛上能用哪些功能" right={<Badge t={allOk ? "green" : "orange"}>{allOk ? "全部可用" : "部分受限"}</Badge>}>
             环境自检
@@ -164,7 +164,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
         </Card>
       )}
 
-      <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <div className="grid gap-3.5 @pxl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <PasswordCard />
         {bp && <BlueprintCard bp={bp} />}
       </div>

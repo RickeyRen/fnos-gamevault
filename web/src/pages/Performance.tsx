@@ -51,7 +51,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
         <Gauge2 icon={<Cpu size={15} />} label="CPU" pct={live.cpu_pct} sub={`负载 ${sys.load_1m.toFixed(2)} / ${sys.load_5m.toFixed(2)}`} color="#0a84ff" />
         <Gauge2 icon={<MemoryStick size={15} />} label="内存" pct={sys.mem_used_pct} sub={`${fmtBytes(sys.mem_used_bytes)} / ${fmtBytes(sys.mem_total_bytes)}`} color="#bf5af2" />
         <Gauge2 icon={<MemoryStick size={15} />} label="Swap" pct={sys.swap_used_pct} sub={`${fmtBytes(sys.swap_used_bytes)} / ${fmtBytes(sys.swap_total_bytes)}`} color={sys.swap_used_pct > 80 ? "#ff375f" : "#ff9f0a"} />
@@ -64,7 +64,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
         />
       </div>
 
-      <div className="grid gap-3.5 xl:grid-cols-2">
+      <div className="grid gap-3.5 @pxl:grid-cols-2">
         <Card>
           <CardTitle sub="CPU 与内存占用">系统</CardTitle>
           <AreaChart
@@ -105,7 +105,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
             />
           </Card>
         )}
-        <Card className={bc ? "" : "xl:col-span-2"}>
+        <Card className={bc ? "" : "@pxl:col-span-2"}>
           <CardTitle
             sub="读 + 写"
             right={
@@ -237,7 +237,7 @@ function Bench() {
       {items.length === 0 ? (
         <Empty title="还没有测试记录" />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-4 @plg:grid-cols-2">
           <div>
             <div className="mb-1 text-[12.5px] font-semibold text-label-2">顺序读（MB/s）</div>
             <BarsChart labels={recent.map((b) => b.target.split("/").pop() ?? b.target)} data={recent.map((b) => Math.round(b.seq_read_mbs))} color="#0a84ff" height={180} unit="MB/s" />
@@ -246,9 +246,9 @@ function Bench() {
             <div className="mb-1 text-[12.5px] font-semibold text-label-2">4K 随机读（IOPS）</div>
             <BarsChart labels={recent.map((b) => b.target.split("/").pop() ?? b.target)} data={recent.map((b) => Math.round(b.rand4k_read_iops))} color="#bf5af2" height={180} />
           </div>
-          <div className="grid gap-1.5 lg:col-span-2">
+          <div className="grid gap-1.5 @plg:col-span-2">
             {items.slice(0, 6).map((b, i) => (
-              <motion.div key={b.id} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: i * 0.04 } }} className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-[14px] bg-fill px-4 py-2.5 text-[12.5px] sm:grid-cols-[1.4fr_repeat(4,1fr)]">
+              <motion.div key={b.id} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: i * 0.04 } }} className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-[14px] bg-fill px-4 py-2.5 text-[12.5px] @psm:grid-cols-[1.4fr_repeat(4,1fr)]">
                 <span className="truncate font-semibold">
                   {b.target.split("/").pop()} <Badge className="ml-1">{b.engine}</Badge>
                 </span>

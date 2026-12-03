@@ -70,6 +70,14 @@
   color-scheme: dark;
 }
 
+/* 内容区容器断点：按主内容宽度（不是整个窗口）切换多栏，飞牛窗口里内容区只有 ~820px */
+@theme {
+  --container-psm: 36rem;
+  --container-pmd: 44rem;
+  --container-plg: 46rem;
+  --container-pxl: 50rem;
+}
+
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", system-ui, sans-serif;

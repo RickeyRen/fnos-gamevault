@@ -97,8 +97,8 @@ export default function App() {
   };
 
   const sidebar = (
-    <nav className="flex h-full flex-col gap-1 p-3">
-      <div className="mb-4 flex items-center gap-2.5 px-2 pt-1">
+    <nav className="scroll flex h-full flex-col gap-1 overflow-y-auto p-3 [@media(max-height:680px)]:gap-0.5">
+      <div className="mb-4 flex items-center gap-2.5 px-2 pt-1 [@media(max-height:680px)]:mb-2">
         <img src="./icon.svg" alt="" className="h-9 w-9 shadow-[0_4px_12px_rgba(10,132,255,.25)] rounded-[9px]" />
         <div>
           <div className="text-[16px] font-bold tracking-[-0.02em]">GameVault</div>
@@ -112,7 +112,7 @@ export default function App() {
           <button
             key={n.key}
             onClick={() => navigate(n.key)}
-            className={cn("relative flex h-10 items-center gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
+            className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
           >
             {on && (
               <motion.span
@@ -188,7 +188,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <main className="mx-auto max-w-[1400px] px-4 pt-4 pb-10 lg:pl-[252px] lg:pr-6 lg:pt-6">
+      <main className="@container mx-auto max-w-[1400px] px-4 pt-4 pb-10 lg:pl-[252px] lg:pr-6 lg:pt-6">
         <AnimatePresence mode="wait">
           <motion.div
             key={page}
@@ -209,7 +209,7 @@ export function PageHeader({ title, sub, right }: { title: string; sub?: string;
   return (
     <div className="mb-1 flex flex-wrap items-end justify-between gap-3 px-1">
       <div>
-        <h1 className="text-[30px] leading-tight font-bold tracking-[-0.03em] lg:text-[34px]">{title}</h1>
+        <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em]">{title}</h1>
         {sub && <p className="mt-0.5 text-[13.5px] text-label-2">{sub}</p>}
       </div>
       {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
