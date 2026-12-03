@@ -58,11 +58,11 @@ function LiveStrip({ sample, ts, rows }: { sample: Sample | null; ts: number; ro
   const ref = useRef<HTMLCanvasElement>(null);
   const st = useRef({ pending: [] as number[], flash: new Float32Array(0), kind: new Int8Array(0), cols: 0, unit: 1 });
 
-  // 每来一秒新数据：按次数排队要点亮的格子（每秒最多点亮约 48 格，次数多时一格代表多次）
+  // 每来一秒新数据：按次数排队要点亮的格子（每秒最多点亮约 100 格，次数多时一格代表多次）
   useEffect(() => {
     if (!sample) return;
     const n = sample.hit + sample.miss;
-    const unit = Math.max(1, Math.ceil(n / 48));
+    const unit = Math.max(1, Math.ceil(n / 100));
     st.current.unit = unit;
     const q: number[] = [];
     for (let i = 0; i < Math.round(sample.hit / unit); i++) q.push(1);
@@ -106,14 +106,14 @@ function LiveStrip({ sample, ts, rows }: { sample: Sample | null; ts: number; ro
         const cy = Math.floor(i / cols) * cell;
         x.fillStyle = empty;
         x.beginPath();
-        x.roundRect(cx + 1, cy + 1, cell - 2, cell - 2, 2);
+        x.roundRect(cx + 1, cy + 1, cell - 2, cell - 2, 1.5);
         x.fill();
         const f = s.flash[i];
         if (f > 0.03) {
           const col = s.kind[i] > 0 ? HIT : MISS;
           x.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${f})`;
           x.beginPath();
-          x.roundRect(cx + 1, cy + 1, cell - 2, cell - 2, 2);
+          x.roundRect(cx + 1, cy + 1, cell - 2, cell - 2, 1.5);
           x.fill();
           s.flash[i] = f * 0.982; // 约 3 秒余晖
         }
@@ -123,7 +123,7 @@ function LiveStrip({ sample, ts, rows }: { sample: Sample | null; ts: number; ro
     return () => cancelAnimationFrame(raf);
   }, [rows]);
 
-  return <canvas ref={ref} className="block w-full" style={{ height: rows * 12 }} aria-hidden="true" />;
+  return <canvas ref={ref} className="block w-full" style={{ height: rows * 8 }} aria-hidden="true" />;
 }
 
 /* ---------- 时间热力格：一格 = 一个采样点 ---------- */
@@ -241,7 +241,7 @@ export function CacheHeat({ live, hist, src, range, compact = false }: { live: M
   const now = cacheSample(live, src);
   const n = now ? now.hit + now.miss : 0;
   const pct = now && n ? Math.round((now.hit / n) * 100) : null;
-  const unit = Math.max(1, Math.ceil(n / 48));
+  const unit = Math.max(1, Math.ceil(n / 100));
   const span = { live: "最近 3 分钟 · 一格 1 秒", "1h": "最近 1 小时 · 一格 10 秒", "24h": "最近 24 小时 · 一格 1 分钟" }[range];
   return (
     <div>
@@ -256,7 +256,7 @@ export function CacheHeat({ live, hist, src, range, compact = false }: { live: M
           {now ? (n ? `此刻每秒 ${fmtN(n)} 次 IO · 命中 ${fmtN(now.hit)} · 未命中 ${fmtN(now.miss)}` : "此刻没有读写") : "正在等第二个采样点…"}
         </span>
       </div>
-      <LiveStrip sample={now} ts={live?.ts ?? 0} rows={compact ? 3 : 4} />
+      <LiveStrip sample={now} ts={live?.ts ?? 0} rows={compact ? 5 : 7} />
       {!compact && (
         <>
           <div className="mt-1 mb-3 flex justify-between text-[11px] text-label-3">
