@@ -1,8 +1,8 @@
 appname                    = gamevault
-version                    = 2.4.0
+version                    = 2.5.0
 display_name               = GameVault 共享游戏盘
 desc                       = 一份游戏，全家共享：在 NAS 上装一块母盘，给每位玩家一块克隆盘（iSCSI 挂到 Windows 当本地盘），只占一份空间；玩家新下载的游戏可自动合并回母盘。支持飞牛 ZFS 存储空间和 LVM 精简卷（可配 bcache NVMe 缓存），提供游戏库分析、玩家电脑绑定与 CHAP、一键连接脚本、扩容和实时性能监控。
-platform                   = all
+platform                   = x86
 source                     = thirdparty
 maintainer                 = Rickey
 maintainer_url             = https://github.com/RickeyRen/fnos-gamevault
@@ -13,4 +13,4 @@ desktop_uidir              = ui
 desktop_applaunchname      = gamevault.Application
 service_port               = 18868
 checkport                  = true
-changelog                  = v2.4.0：新增「开始使用」向导，全程网页操作即可建好母盘、添加玩家；母盘自动格式化为 NTFS；连接脚本首次运行自动配对电脑并开启 CHAP，另有安全断开脚本；修复 CHAP 无法登录、绑定过电脑的盘无法取消导出、游戏库分类颜色和筛选失效等问题。
+changelog                  = v2.5.0：从飞牛桌面打开改走飞牛统一网关，用域名、HTTPS 或远程访问飞牛时也能打开，飞牛管理员无需再输 GameVault 密码；新增实时「缓存命中」热力格；新图标；页面适配飞牛应用窗口大小；修复在飞牛窗口里保存设置无效、操作失败没有提示、iSCSI 访问控制被反复改写、自动合并开关会把时间重置为 4 点等问题。

@@ -8,7 +8,7 @@
 
 在 NAS 上装一次游戏，家里每台电脑各拿到一块「自己的」游戏盘，硬盘只占一份。
 
-[![version](https://img.shields.io/badge/version-2.4.0-0a84ff)](manifest)
+[![version](https://img.shields.io/badge/version-2.5.0-0a84ff)](manifest)
 [![fnOS](https://img.shields.io/badge/飞牛-fnOS%201.2%2B-ff9f0a)](https://www.fnnas.com/)
 [![license](https://img.shields.io/badge/license-MIT-30d158)](LICENSE)
 [![python](https://img.shields.io/badge/后端-Python%20标准库-5e5ce6)](app/server)
@@ -58,7 +58,7 @@
 
 **要求**
 
-- 飞牛 fnOS 1.2 及以上（x86_64 上开发和测试；后端只用 Python 标准库，ARM 理论可用但未测试）。
+- 飞牛 fnOS 1.2 及以上，x86_64（后端只用 Python 标准库，ARM 理论可用但还没测试，安装包暂时只标 x86）。
 - 一个 ZFS 存储空间（建议专门给游戏用），或 LVM 精简池。
 - 玩家电脑：Windows 10 / 11。建议千兆以上的**有线**网络，2.5G / 10G 体验接近本地 SSD。
 
@@ -67,7 +67,7 @@
 1. 从 [Releases](../../releases) 下载 `gamevault.fpk`（目前是未签名的测试版，签名正式版发布后也在这里）。
 2. 飞牛「应用中心」→ 左下角「手动安装」→ 选择文件。
 3. 安装向导里设置管理密码（至少 8 位）。忘记了可以在「应用中心 → GameVault → 设置」里重置。
-4. 从飞牛桌面打开 GameVault，或浏览器访问 `http://<NAS IP>:18868`。
+4. 从飞牛桌面打开 GameVault（走飞牛统一网关，飞牛管理员直接进入，域名 / HTTPS / 远程访问都能用），或浏览器访问 `http://<NAS IP>:18868`（需要管理密码）。
 
 ## 三分钟上手
 
