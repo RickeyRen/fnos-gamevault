@@ -30,13 +30,14 @@ else
   ssh -o BatchMode=yes "$NAS" 'set -e; cd /tmp/fnos-gamevault-build && /usr/local/bin/fnpack build --nosign >/dev/null; umask 077; printf "wizard_admin_password=%s\n" "$(cat /tmp/gv.pw)" > /tmp/gv.env; rm -f /tmp/gv.pw; sudo -n /usr/local/bin/appcenter-cli install-fpk gamevault.fpk -e /tmp/gv.env | tail -1; rm -f /tmp/gv.env; sleep 6; sudo -n /usr/local/bin/appcenter-cli status gamevault; curl -s localhost:18868/api/health; echo; rm -rf /tmp/fnos-gamevault-build'
 fi
 
-# 用同一份代码打一个未签名安装包放到本机，给飞牛「应用中心 → 手动安装」升级用。
+# 用同一份代码打一个安装包放到本机，给飞牛「应用中心 → 手动安装」升级用。
 # 热部署不会更新应用中心的安装记录；拿以前打的旧包去升级，会把上面部署的修复整个覆盖回去。
 VER=$(sed -n 's/^version *= *//p' manifest)
 OUT="${GV_PKG_OUT:-$HOME/Downloads}/gamevault-$VER.fpk"
 ssh -o BatchMode=yes "$NAS" 'rm -rf /tmp/gv-pkg'
 rsync -a --exclude .git --exclude web --exclude ops --exclude docs --exclude design --exclude __pycache__ --exclude '*.fpk' ./ "$NAS":/tmp/gv-pkg/
-ssh -o BatchMode=yes "$NAS" 'cd /tmp/gv-pkg && /usr/local/bin/fnpack build --nosign >/dev/null'
+# 打包机上导入了开发者证书（fnpack cert status）就打签名包，否则退回未签名包
+KIND=$(ssh -o BatchMode=yes "$NAS" 'cd /tmp/gv-pkg && if /usr/local/bin/fnpack cert status 2>/dev/null | grep -q "is ready"; then /usr/local/bin/fnpack build >/dev/null && echo 签名; else /usr/local/bin/fnpack build --nosign >/dev/null && echo 未签名; fi')
 scp -q "$NAS":/tmp/gv-pkg/gamevault.fpk "$OUT"
 ssh -o BatchMode=yes "$NAS" 'rm -rf /tmp/gv-pkg'
-echo "安装包（未签名，与刚部署的代码一致）：$OUT"
+echo "安装包（${KIND}，与刚部署的代码一致）：$OUT"

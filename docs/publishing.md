@@ -55,6 +55,10 @@ gh release create v2.4.1 gamevault.fpk \
 1. 打开 [开发者中心](https://developer.fnnas.com/console)，提交账号申请，审核通过后点邮件里的激活链接。
 2. 按《应用上架协议》完成实名：个人开发者需年满 18 周岁，用手机号 + 身份证（企业用统一社会信用代码）做复合验证。
 
+### 3.1.1 创建应用
+
+开发者中心 →「应用管理」→「创建应用」，填**注册包名**和应用名称。注册包名**创建后不能改**，填成和 `manifest` 里的 `appname` 一样（GameVault 是 `gamevault`）：安装目录 `/var/apps/{appname}` 和用户的升级都认这个名字，两者不一致的话以后很难改。
+
 ### 3.2 申请开发者证书（签名用）
 
 ```bash
@@ -73,6 +77,8 @@ fnpack cert status
 ```
 
 以后证书到期续签，只要用同一把私钥重新导入新证书：`fnpack cert import -crt ./developer.crt`。
+
+导入后私钥和证书在打包用户的 `~/.config/fnpack/certificates/` 下（目录权限 700）。证书有效期一年，到期前在开发者中心续签。`ops/deploy-nas.sh` 检测到证书就自动打签名包，没有证书时退回未签名包。
 
 > 私钥建议放在密码管理器或离线位置保管。`.gitignore` 已忽略 `*.key`、`*.crt`、`*.fpk`。
 
