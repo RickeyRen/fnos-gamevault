@@ -75,11 +75,14 @@ if ($best -and $best -ne $Portal) {
 } elseif (-not $best) {
     Warn "这台电脑和 NAS 不在同一网段，iSCSI 要经过路由器；如果路由器 / 网关开着代理，连接可能很慢。最好让电脑和 NAS 在同一网段"
 }
-# 以前留下的、现在连不上的 NAS 地址（比如别的电脑的直连口）：从发现列表里去掉，免得每次刷新都要等它超时
+# 发现列表里 NAS 的其他地址（以前留下的，比如别的电脑的直连口）：去掉。
+# 连不到的地址经过代理时，代理会先接下 TCP 再不回应，Windows 刷新目标时会一直干等。
+# 找到了同网段地址就把别的都去掉；没找到时只去掉确实连不上的（经过代理时这个检查不一定准）。
 foreach ($tp in @(Get-IscsiTargetPortal -ErrorAction SilentlyContinue)) {
     $a0 = $tp.TargetPortalAddress
-    if ($a0 -ne $Portal -and $NasIps -contains $a0 -and -not (CanReach $a0)) {
-        Remove-IscsiTargetPortal -TargetPortalAddress $a0 -TargetPortalPortNumber $tp.TargetPortalPortNumber -Confirm:$false -ErrorAction SilentlyContinue
+    if ($a0 -ne $Portal -and $NasIps -contains $a0 -and ($best -or -not (CanReach $a0))) {
+        # 不带端口参数：带上会报「类型不匹配」而删不掉
+        Remove-IscsiTargetPortal -TargetPortalAddress $a0 -Confirm:$false -ErrorAction SilentlyContinue
     }
 }
 
@@ -108,7 +111,8 @@ if ($PairToken) {
 if (-not (Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object TargetPortalAddress -eq $Portal)) {
     New-IscsiTargetPortal -TargetPortalAddress $Portal | Out-Null
 }
-Update-IscsiTarget -ErrorAction SilentlyContinue | Out-Null
+# 只刷新这一个地址：刷新全部时，任何一个连不上的旧地址都可能让这里卡住
+Update-IscsiTargetPortal -TargetPortalAddress $Portal -ErrorAction SilentlyContinue | Out-Null
 $t = Get-IscsiTarget | Where-Object NodeAddress -eq $Iqn
 if (-not $t) { Write-Host "在 $Portal 上找不到 $Iqn。确认 NAS 上这块盘已导出，并且绑定的是这台电脑" -ForegroundColor Red; exit 1 }
 # 已经连着、但走的不是上面选的地址（比如以前经过代理连的）：换成直连
@@ -135,7 +139,18 @@ if ($t.IsConnected -and $best -and $oldAddr.Count -gt 0 -and $oldAddr -notcontai
 if (-not $t.IsConnected) {
     $a = @{ NodeAddress = $Iqn; TargetPortalAddress = $Portal; IsPersistent = $true }
     if ($ChapUser) { $a.AuthenticationType = "ONEWAYCHAP"; $a.ChapUsername = $ChapUser; $a.ChapSecret = $ChapPass }
-    Connect-IscsiTarget @a | Out-Null
+    # 放到后台任务里等，最多 90 秒：网络不通时 Connect-IscsiTarget 可能一直不返回
+    $job = Start-Job -ScriptBlock { param($a) Connect-IscsiTarget @a | Out-Null } -ArgumentList $a
+    if (-not (Wait-Job $job -Timeout 90)) {
+        Stop-Job $job -ErrorAction SilentlyContinue
+        if (-not (Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object { $_.TargetNodeAddress -eq $Iqn -and $_.IsConnected })) {
+            Write-Host "90 秒内没连上 $Portal 上的这块盘。检查这台电脑到 NAS 的网络（路由器 / 代理），然后再运行一次本脚本" -ForegroundColor Red
+            exit 1
+        }
+    } else {
+        Receive-Job $job -ErrorAction Stop | Out-Null
+    }
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
 }
 Say "已连接 $Iqn（开机自动连接）"
 
@@ -315,7 +330,8 @@ def _wrap(ps: str) -> str:
         "net session >nul 2>&1 || (powershell -NoProfile -Command \"Start-Process -Verb RunAs -FilePath '%~f0'\" & exit /b)",
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s=[IO.File]::ReadAllText('%~f0',[Text.Encoding]::UTF8); "
         "iex $s.Substring($s.IndexOf('#GV'+'-PS-BEGIN'))\"",
-        "pause",
+        # 成功：给 20 秒看结果后自动关；出错：停住等按键，方便看报错
+        "if errorlevel 1 (pause) else (timeout /t 20)",
         "exit /b",
         "#GV-PS-BEGIN",
     ])
