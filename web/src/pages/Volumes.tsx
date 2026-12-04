@@ -11,6 +11,7 @@ import { fmtBytes, fmtPct, cn } from "../lib/format";
 import type { Engine, ExportInfo, SystemInfo, Target, Volume, ZfsPool } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, Empty, Field, LiveDot, Page, Segmented, Skeleton, inputCls, type Tone } from "../ui/core";
 import { Modal } from "../ui/overlay";
+import { AddPlayerModal } from "../ui/AddPlayer";
 
 const roleTone: Record<string, Tone> = { base: "orange", clone: "blue", private: "indigo", standalone: "gray" };
 const engineLabel = (e: string) => (e === "zfs" ? "ZFS" : "LVM-thin");
@@ -23,6 +24,7 @@ export const volFull = (v: Volume) => (v.engine === "zfs" ? v.full_name : v.full
 export default function VolumesPage(_: { go: (p: PageKey) => void }) {
   const { overview: o } = useData();
   const [eng, setEng] = useState<"all" | Engine>("all");
+  const [addPlayer, setAddPlayer] = useState(false);
   const [modal, setModal] = useState<null | { kind: "role" | "refresh" | "script" | "base" | "clone" | "access" | "expand" | "delete"; vol?: Volume }>(null);
   const { busy, run } = useAction();
 
@@ -57,15 +59,20 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                 ]}
               />
             )}
-            <Button icon={<UserPlus size={15} />} onClick={() => setModal({ kind: "clone" })}>
-              新建玩家克隆
+            <Button variant="ghost" onClick={() => setModal({ kind: "clone" })} title="手动选母盘、起卷名；建好后要自己导出、下载连接脚本">
+              新建克隆（高级）
             </Button>
-            <Button variant="primary" icon={<Plus size={15} />} onClick={() => setModal({ kind: "base" })}>
+            <Button icon={<Plus size={15} />} onClick={() => setModal({ kind: "base" })}>
               新建母盘
+            </Button>
+            <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAddPlayer(true)}>
+              添加玩家
             </Button>
           </>
         }
       />
+
+      <AddPlayerModal open={addPlayer} onClose={() => setAddPlayer(false)} />
 
       {/* 池 */}
       <div className="grid gap-3.5 @pmd:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">

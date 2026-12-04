@@ -61,8 +61,10 @@ export function setupState(o: Overview): SetupState {
 /** 玩家显示名 → 卷名里用的 ASCII 名：中文等名字自动换成 player1、player2… */
 export function playerId(display: string, takenNames: string[]) {
   const s = display.trim();
-  if (/^[A-Za-z0-9][A-Za-z0-9_-]{1,30}$/.test(s) && !takenNames.includes(`steam_shared_${s.toLowerCase()}`)) return s;
-  for (let i = 1; ; i++) if (!takenNames.includes(`steam_shared_player${i}`)) return `player${i}`;
+  // LVM 卷名带 lv_ 前缀，ZFS 不带：两种都要避开
+  const taken = (id: string) => takenNames.some((n) => n.toLowerCase() === `steam_shared_${id}` || n.toLowerCase() === `lv_steam_shared_${id}`);
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{1,30}$/.test(s) && !taken(s.toLowerCase())) return s;
+  for (let i = 1; ; i++) if (!taken(`player${i}`)) return `player${i}`;
 }
 
 /** 门户：优先用浏览器当前访问 NAS 的那个 IP（这台电脑能连通，玩家电脑一般也在同一网段） */

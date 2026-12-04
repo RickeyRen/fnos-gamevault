@@ -7,11 +7,12 @@ import { api } from "../lib/api";
 import { useData } from "../lib/store";
 import { useAction } from "../lib/useAction";
 import { useToast } from "../ui/overlay";
+import { AddPlayerModal } from "../ui/AddPlayer";
 import { fmtBytes, cn } from "../lib/format";
-import { INSTALL_KEY, pagePortal, playerId, setupState, type PlayerState } from "../lib/setup";
+import { INSTALL_KEY, pagePortal, setupState, type PlayerState } from "../lib/setup";
 import type { Overview, ZfsPool } from "../lib/types";
 import { Badge, Button, Card, Field, LiveDot, Page, Skeleton, inputCls, spring } from "../ui/core";
-import { volFull, zfsPoolLabel } from "./Volumes";
+import { zfsPoolLabel } from "./Volumes";
 
 /* ---------- 术语：虚线下划线，点一下看大白话解释 ---------- */
 const TERMS: Record<string, string> = {
@@ -472,9 +473,7 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
 
 /* ---------- 第 4 步：玩家 ---------- */
 function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
-  const { busy, run } = useAction();
   const s = setupState(o);
-  const [name, setName] = useState("");
   const [auto, setAuto] = useState<boolean | null>(null);
   const [hour, setHour] = useState(4);
   const toast = useToast();
@@ -489,22 +488,14 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
       .catch(() => {});
   }, []);
 
-  const add = async () => {
-    if (!s.base || !name.trim()) return;
-    const id = playerId(name, o.storage.volumes.map((v) => v.name));
-    const r = await run(
-      "add",
-      () => api.createClone({ engine: s.base!.engine, base_full_name: volFull(s.base!), player_name: id, display_name: name.trim() }),
-      `已给「${name.trim()}」建好游戏盘`,
-    );
-    if (r) {
-      setName("");
-      if (auto === false || auto === null) {
-        await api
-          .mergeSchedule({ enabled: true, hour })
-          .then(() => setAuto(true))
-          .catch(() => {});
-      }
+  const [add, setAdd] = useState<{ vol?: string } | null>(null);
+  // 第一位玩家加进来时顺手打开夜间自动合并（推荐）
+  const onCreated = async () => {
+    if (auto === false || auto === null) {
+      await api
+        .mergeSchedule({ enabled: true, hour })
+        .then(() => setAuto(true))
+        .catch(() => {});
     }
   };
 
@@ -514,26 +505,17 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
         每个玩家一块<Term k="玩家游戏盘" />，刚建好就有母盘里的全部游戏。建好后下载 TA 的<Term k="连接脚本" />，在 TA 的电脑上运行一次就行。
       </div>
 
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="玩家名字">
-          <input
-            className={inputCls + " w-[220px]"}
-            value={name}
-            maxLength={24}
-            placeholder="比如：小明"
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && add()}
-          />
-        </Field>
-        <Button variant="primary" icon={<Plus size={15} />} loading={busy === "add"} disabled={!name.trim()} onClick={add}>
+      <div>
+        <Button variant="primary" icon={<Plus size={15} />} disabled={!s.base} onClick={() => setAdd({})}>
           添加玩家
         </Button>
       </div>
+      <AddPlayerModal open={!!add} volumeId={add?.vol} onClose={() => setAdd(null)} onCreated={onCreated} />
 
       {players.length > 0 && (
         <div className="grid gap-2.5">
           {players.map((p) => (
-            <PlayerRow key={p.vol.id} p={p} />
+            <PlayerRow key={p.vol.id} p={p} onContinue={() => setAdd({ vol: p.vol.id })} />
           ))}
         </div>
       )}
@@ -569,7 +551,7 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
   );
 }
 
-function PlayerRow({ p }: { p: PlayerState }) {
+function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }) {
   const [more, setMore] = useState(false);
   const href = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal() });
   const repair = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal(), pair: true });
@@ -595,7 +577,9 @@ function PlayerRow({ p }: { p: PlayerState }) {
           <Badge t="orange">等待在 TA 的电脑上运行</Badge>
         )}
         {!p.paired ? (
-          <DownloadBtn href={href}>下载连接脚本</DownloadBtn>
+          <Button variant="primary" size="sm" onClick={onContinue}>
+            继续连接
+          </Button>
         ) : (
           <button type="button" className="text-[12.5px] text-label-2 hover:text-label" onClick={() => setMore(!more)}>
             {more ? "收起" : "更多"}

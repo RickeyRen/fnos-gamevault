@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { AlertOctagon, AlertTriangle, ChevronRight, Info, Sparkles, Users, Wrench } from "lucide-react";
+import { AlertOctagon, AlertTriangle, ChevronRight, Info, Sparkles, UserPlus, Users, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -10,6 +10,7 @@ import { bytesParts, fmtBytes, fmtRate, rateParts, cn } from "../lib/format";
 import { Badge, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton, Stat, rise } from "../ui/core";
 import { ActivityRings, AreaChart, MiniBars, StackBar } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
+import { AddPlayerModal } from "../ui/AddPlayer";
 
 const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
 
@@ -17,6 +18,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, live, history } = useData();
   const cacheSrc = cacheSource(o, live);
   const [range, setRange] = useState<Range>("live");
+  const [add, setAdd] = useState<{ vol?: string } | null>(null);
   const hist = useRangeHistory(range);
 
   const alerts = useMemo(() => computeAlerts(o, live), [o, live]);
@@ -241,12 +243,21 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       {/* 第四行：玩家 */}
       <motion.div variants={rise} className="flex items-center gap-2 px-1 pt-2">
         <Users size={17} className="text-label-2" />
-        <span className="text-[17px] font-bold tracking-[-0.02em]">玩家</span>
+        <span className="flex-1 text-[17px] font-bold tracking-[-0.02em]">玩家</span>
+        <Button size="sm" icon={<UserPlus size={14} />} onClick={() => setAdd({})}>
+          添加玩家
+        </Button>
       </motion.div>
+      <AddPlayerModal open={!!add} volumeId={add?.vol} onClose={() => setAdd(null)} />
       <div className="grid gap-3.5 @psm:grid-cols-2 @[60rem]:grid-cols-3">
         {players.length === 0 && (
           <Card className="@psm:col-span-2 @[60rem]:col-span-3">
-            <div className="py-6 text-center text-[13px] text-label-2">还没有分配给玩家的游戏盘，去「游戏盘」页设置角色和归属</div>
+            <div className="grid justify-items-center gap-3 py-6 text-center text-[13px] text-label-2">
+              还没有玩家。每台电脑一块自己的游戏盘，母盘里的游戏一开始就都有。
+              <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAdd({})}>
+                添加第一位玩家
+              </Button>
+            </div>
           </Card>
         )}
         {players.map((p, i) => {
@@ -254,6 +265,8 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
           const spark = history.map((m) => p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0));
           const usedB = p.volumes.reduce((s, v) => s + v.used_bytes, 0);
           const sizeB = p.volumes.reduce((s, v) => s + v.logical_size_bytes, 0);
+          // 建好盘但还没在电脑上运行过连接脚本
+          const pending = p.volumes.find((v) => v.role === "clone" && !o.iscsi.exports.some((e) => e.volume_id === v.id && e.initiators.length > 0));
           return (
             <Card key={p.name} hover>
               <div className="flex items-center gap-3">
@@ -262,9 +275,19 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[15px] font-semibold">{p.name}</div>
-                  <div className="text-[12px] text-label-2">{p.online ? p.ips.join("、") : "离线"}</div>
+                  <div className="text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "还没在 TA 的电脑上运行连接脚本" : "离线"}</div>
                 </div>
-                {p.online ? <Badge t="green"><LiveDot /> 在线</Badge> : <Badge>离线</Badge>}
+                {p.online ? (
+                  <Badge t="green">
+                    <LiveDot /> 在线
+                  </Badge>
+                ) : pending ? (
+                  <Button size="sm" variant="primary" onClick={() => setAdd({ vol: pending.id })}>
+                    继续连接
+                  </Button>
+                ) : (
+                  <Badge>离线</Badge>
+                )}
               </div>
               <div className="mt-4 flex items-end justify-between gap-3">
                 <div>
