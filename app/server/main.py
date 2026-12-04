@@ -492,7 +492,9 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             return True
         fn = {"/api/auth/setup": lambda: auth.setup(body.get("password", ""), self._ip()),
               "/api/auth/login": lambda: auth.login(body.get("password", ""), self._ip()),
-              "/api/auth/password": lambda: auth.change(body.get("old", ""), body.get("new", ""), self._ip())}.get(path)
+              # 经飞牛桌面（网关）进来的已是飞牛管理员：不填当前密码也能直接设置 / 修改
+              "/api/auth/password": (lambda: auth.admin_set(body.get("new", ""), self._ip())) if self.via_gateway and not body.get("old")
+              else (lambda: auth.change(body.get("old", ""), body.get("new", ""), self._ip()))}.get(path)
         if not fn:
             return False
         ok, err, token = fn()
@@ -510,9 +512,10 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/status":
+            pw_set = auth.configured()  # 顺带让应用设置里重置的密码立即生效
             if self.via_gateway:
-                return self._send_json({"configured": True, "authed": True, "gateway": True})
-            return self._send_json({"configured": auth.configured(), "authed": auth.valid(self._token())})
+                return self._send_json({"configured": True, "authed": True, "gateway": True, "password_set": pw_set})
+            return self._send_json({"configured": pw_set, "authed": auth.valid(self._token()), "password_set": pw_set})
 
         if path == "/api/health":
             return self._send_json({"ok": True, "ts": int(time.time())})
@@ -1062,6 +1065,7 @@ def _migrate_lvm_tags() -> None:
 def main() -> None:
     global _storage_notes
     try:
+        auth.configured()  # 应用设置里重置过密码：服务一启动就生效
         _storage_notes = system_check.activate_storage()
         _migrate_lvm_tags()
         if store.get_setting("bcache_tuning", False):

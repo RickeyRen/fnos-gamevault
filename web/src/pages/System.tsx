@@ -6,10 +6,11 @@ import { PageHeader } from "../App";
 import { api, session } from "../lib/api";
 import type { Blueprint, SystemInfo } from "../lib/types";
 import { useAction } from "../lib/useAction";
-import { Badge, Button, Card, CardTitle, Field, LoadError, Page, Skeleton, inputCls, useCopy } from "../ui/core";
+import { Badge, Button, Card, CardTitle, LoadError, Page, Skeleton, useCopy } from "../ui/core";
 import { useData } from "../lib/store";
 import { fmtBytes } from "../lib/format";
 import { Row, zfsPoolLabel } from "./Volumes";
+import { PasswordForm } from "../ui/PasswordForm";
 
 export default function SystemPage(_: { go: (p: PageKey) => void }) {
   const [sys, setSys] = useState<SystemInfo | null>(null);
@@ -181,38 +182,14 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
 }
 
 function PasswordCard() {
-  const [old, setOld] = useState("");
-  const [nw, setNw] = useState("");
-  const { busy, run } = useAction();
   return (
     <Card>
-      <CardTitle sub="修改后其他浏览器需要重新登录">
+      <CardTitle sub={session.passwordSet ? "用浏览器直接访问 NAS 的 18868 端口时登录用" : "还没设置：用浏览器直接访问时需要它"}>
         <span className="inline-flex items-center gap-2">
           <KeyRound size={17} /> 管理密码
         </span>
       </CardTitle>
-      <div className="grid gap-3">
-        <Field label="当前密码">
-          <input className={inputCls} type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />
-        </Field>
-        <Field label="新密码（至少 8 位）">
-          <input className={inputCls} type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} />
-        </Field>
-        <Button
-          variant="primary"
-          disabled={!old || nw.length < 8}
-          loading={busy === "pw"}
-          onClick={async () => {
-            if (await run("pw", () => api.changePassword(old, nw), "密码已修改")) {
-              setOld("");
-              setNw("");
-            }
-          }}
-        >
-          修改密码
-        </Button>
-        <div className="text-[12px] text-label-2">忘记密码：飞牛「应用中心 → GameVault → 设置」里可以直接重置。</div>
-      </div>
+      <PasswordForm />
     </Card>
   );
 }

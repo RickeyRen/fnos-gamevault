@@ -47,7 +47,7 @@ class Auth:
                 os.remove(p)
             except OSError:
                 pass
-        if len(pw) >= MIN_LEN and not self._check_password(pw):  # 同一个密码（如升级重装）不重置会话
+        if len(pw) >= MIN_LEN and not self._matches(pw):  # 同一个密码（如升级重装）不重置会话
             self._set_password(pw)
             self.store.set_setting("auth_sessions", {})  # 重置密码 = 踢掉所有已登录会话
             self.store.log_audit("auth_reset", "admin", "ok", "已通过飞牛应用设置重置管理密码")
@@ -56,16 +56,21 @@ class Auth:
         self._consume_initial_file()
         return bool((self.store.get_setting("auth", {}) or {}).get("hash"))
 
-    def _set_password(self, password: str) -> None:
-        salt = secrets.token_bytes(16)
-        self.store.set_setting("auth", {"salt": salt.hex(), "iter": PBKDF2_ITER, "hash": self._hash(password, salt)})
-
-    def _check_password(self, password: str) -> bool:
+    def _matches(self, password: str) -> bool:
         a = self.store.get_setting("auth", {}) or {}
         if not a.get("hash"):
             return False
         calc = self._hash(password, bytes.fromhex(a["salt"]), int(a.get("iter", PBKDF2_ITER)))
         return hmac.compare_digest(calc, a["hash"])
+
+    def _set_password(self, password: str) -> None:
+        salt = secrets.token_bytes(16)
+        self.store.set_setting("auth", {"salt": salt.hex(), "iter": PBKDF2_ITER, "hash": self._hash(password, salt)})
+
+    def _check_password(self, password: str) -> bool:
+        # 应用设置里刚重置的密码要先生效：从飞牛桌面（网关）进来时不会走 configured()
+        self._consume_initial_file()
+        return self._matches(password)
 
     # ---------- 会话（存 token 的哈希，服务重启/升级后不掉线） ----------
     @staticmethod
@@ -149,6 +154,17 @@ class Auth:
         self._set_password(new)
         self.store.set_setting("auth_sessions", {})
         self.store.log_audit("auth_change", "admin", "ok", f"修改管理密码（来自 {ip}）")
+        return True, "", self._new_session(ip)
+
+    def admin_set(self, new: str, ip: str) -> Tuple[bool, str, str]:
+        """飞牛网关已确认是飞牛管理员：不用旧密码，直接设置 / 修改管理密码（等同于在应用设置里重置）。"""
+        if len(new or "") < MIN_LEN:
+            return False, f"新密码至少 {MIN_LEN} 位", ""
+        first = not self.configured()
+        self._set_password(new)
+        self.store.set_setting("auth_sessions", {})
+        self.store.log_audit("auth_setup" if first else "auth_change", "admin", "ok",
+                             ("首次设置" if first else "修改") + f"管理密码（飞牛管理员，经飞牛桌面，来自 {ip}）")
         return True, "", self._new_session(ip)
 
     @staticmethod

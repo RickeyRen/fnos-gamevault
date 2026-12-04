@@ -3,11 +3,12 @@ import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Moni
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { api } from "../lib/api";
+import { api, session } from "../lib/api";
 import { useData } from "../lib/store";
 import { useAction } from "../lib/useAction";
 import { useToast } from "../ui/overlay";
 import { AddPlayerModal } from "../ui/AddPlayer";
+import { PasswordForm } from "../ui/PasswordForm";
 import { fmtBytes, cn } from "../lib/format";
 import { INSTALL_KEY, pagePortal, setupState, type PlayerState } from "../lib/setup";
 import type { Overview, ZfsPool } from "../lib/types";
@@ -143,6 +144,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, refresh } = useData();
   const [open, setOpen] = useState<number | null>(null);
   const [, bump] = useState(0);
+  const [pwDone, setPwDone] = useState(session.passwordSet);
 
   // 等人在电脑上运行脚本时，每 3 秒刷新一次状态
   useEffect(() => {
@@ -152,7 +154,8 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
 
   if (!o) return <Skeleton className="h-[60vh] rounded-[26px]" />;
   const s = setupState(o);
-  const cur = open ?? s.current;
+  const PW = 99; // 管理密码这一步不参与 setupState 的进度计算
+  const cur = open ?? (pwDone ? s.current : PW);
   const st = (i: number): "done" | "current" | "locked" => (i < s.current ? "done" : i === s.current ? "current" : "locked");
   const toggle = (i: number) => setOpen(cur === i ? -1 : i);
 
@@ -167,20 +170,32 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
             谁新装了游戏，夜里自动<Term k="合并" />进母盘，第二天大家都能玩，硬盘只占一份。
           </div>
           <div className="flex items-center gap-2">
+            <span className={cn("h-2 w-8 rounded-full", pwDone ? "bg-green" : "bg-accent")} />
             {[0, 1, 2, 3].map((i) => (
-              <span key={i} className={cn("h-2 w-8 rounded-full", i < s.current ? "bg-green" : i === s.current ? "bg-accent" : "bg-fill")} />
+              <span key={i} className={cn("h-2 w-8 rounded-full", i < s.current ? "bg-green" : i === s.current && pwDone ? "bg-accent" : "bg-fill")} />
             ))}
-            <span className="ml-1 text-[12.5px] font-semibold text-label-2">{s.complete ? "已完成" : `第 ${s.current + 1} / 4 步`}</span>
+            <span className="ml-1 text-[12.5px] font-semibold text-label-2">{s.complete && pwDone ? "已完成" : `第 ${pwDone ? s.current + 2 : 1} / 5 步`}</span>
           </div>
         </div>
       </Card>
 
-      <Step n={1} title="准备存储空间" sub={s.hasStorage ? "已找到可以放游戏的存储空间" : "在飞牛里建一个存储空间来放游戏"} state={st(0)} open={cur === 0} onToggle={() => toggle(0)}>
+      <Step
+        n={1}
+        title="管理密码"
+        sub={pwDone ? "已设置：用浏览器直接访问 NAS 时用它登录" : "从飞牛桌面打开不需要它，但请设一个，用浏览器直接访问 NAS 时要用"}
+        state={pwDone ? "done" : "current"}
+        open={cur === PW}
+        onToggle={() => toggle(PW)}
+      >
+        <PasswordForm onDone={() => { setPwDone(true); setOpen(null); }} />
+      </Step>
+
+      <Step n={2} title="准备存储空间" sub={s.hasStorage ? "已找到可以放游戏的存储空间" : "在飞牛里建一个存储空间来放游戏"} state={st(0)} open={cur === 0} onToggle={() => toggle(0)}>
         <StorageStep o={o} ok={s.hasStorage} />
       </Step>
 
       <Step
-        n={2}
+        n={3}
         title="建母盘"
         sub={s.base ? `${s.base.display_name || s.base.name} · ${fmtBytes(s.base.logical_size_bytes)}` : "全家共用的游戏都放在这块盘上"}
         state={st(1)}
@@ -191,7 +206,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
       </Step>
 
       <Step
-        n={3}
+        n={4}
         title="往母盘里装游戏"
         sub={s.installStep === "done" ? (s.baseHasData ? `母盘里已有 ${fmtBytes(s.base?.used_bytes)} 数据` : "已跳过：玩家各自装，夜里自动合并") : "在一台电脑上连接母盘，用 Steam 把游戏装进去"}
         state={st(2)}
@@ -202,7 +217,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
       </Step>
 
       <Step
-        n={4}
+        n={5}
         title="添加玩家，连接各自的电脑"
         sub={s.players.length ? `${s.players.length} 位玩家 · ${s.players.filter((p) => p.paired).length} 台电脑已连接过` : "每个人一块自己的游戏盘"}
         state={s.current >= 3 ? (s.complete ? "done" : "current") : "locked"}
@@ -614,7 +629,11 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
           <div className="mt-1">
             以后的日常：每个人在自己的电脑上照常用 Steam 玩、下载、更新游戏。夜里所有人都下线后，新游戏自动合并进母盘，第二天大家都能玩。
           </div>
-          <div className="mt-1 text-label-2">要加新玩家，回到这页的第 4 步就行。</div>
+          <ul className="mt-2 grid gap-1 text-label-2">
+            <li>· 加新电脑 / 新玩家：「总览 → 玩家 → 添加玩家」，跟着三步走。</li>
+            <li>· 建议做一次「连接」页的一键网络调优（网卡队列、TCP 缓冲），玩家读盘更快。</li>
+            <li>· 某个玩家报「磁盘错误」：先看「日志」页，再在 TA 的电脑上对游戏盘跑一次 chkdsk。</li>
+          </ul>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" icon={<Monitor size={15} />} onClick={() => go("overview")}>
               查看总览
@@ -624,6 +643,9 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
             </Button>
             <Button icon={<HelpCircle size={15} />} onClick={() => go("base")}>
               合并设置
+            </Button>
+            <Button icon={<Monitor size={15} />} onClick={() => go("connect")}>
+              网络调优
             </Button>
           </div>
         </div>

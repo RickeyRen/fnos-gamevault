@@ -13,6 +13,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     try {
       const s = await api.authStatus();
       session.gateway = !!s.gateway;
+      session.passwordSet = s.password_set ?? s.configured;
       setState(!s.configured ? "setup" : s.authed ? "ok" : "login");
     } catch {
       setState("down");

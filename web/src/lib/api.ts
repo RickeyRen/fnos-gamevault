@@ -4,7 +4,7 @@ import type { AuditItem, BenchItem, Blueprint, FsList, Library, MergeInfo, Metri
 export const AUTH_EVENT = "gv-auth-required";
 
 /** 经飞牛统一网关打开（飞牛已登录、已确认是管理员）：不需要也不显示 GameVault 自己的登录 / 退出 */
-export const session = { gateway: false };
+export const session = { gateway: false, passwordSet: true };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { headers: { "Content-Type": "application/json" }, credentials: "same-origin", ...init });
@@ -43,7 +43,7 @@ export const api = {
   mergeSchedule: (b: { enabled: boolean; hour: number }) => post<ActionResult>("api/merge/schedule", b),
   runBench: (b: { device_path: string; engine: string }) => post<ActionResult>("api/benchmark/run", b),
 
-  authStatus: () => req<{ configured: boolean; authed: boolean; gateway?: boolean }>("api/auth/status"),
+  authStatus: () => req<{ configured: boolean; authed: boolean; gateway?: boolean; password_set?: boolean }>("api/auth/status"),
   authSetup: (password: string) => post<ActionResult>("api/auth/setup", { password }),
   login: (password: string) => post<ActionResult>("api/auth/login", { password }),
   logout: () => post<ActionResult>("api/auth/logout"),
