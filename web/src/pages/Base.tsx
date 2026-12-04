@@ -9,6 +9,7 @@ import { useToast } from "../ui/overlay";
 import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
 import { Modal } from "../ui/overlay";
+import { SafetyCard } from "../ui/BaseSafety";
 import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, inputCls, spring } from "../ui/core";
 
 export default function BasePage({ go }: { go: (p: PageKey) => void }) {
@@ -152,6 +153,8 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
             )}
           </Card>
 
+          <SafetyCard busy={running} onStarted={load} />
+
           <ImportCard disabled={running} onStarted={load} />
 
           <Card>
@@ -276,7 +279,10 @@ const addedText = (h: MergeResult) => {
   const dirs = h.added.filter((a) => a.kind === "folder").length;
   return `并入 ${h.added.length - dirs} 款游戏${dirs ? `、${dirs} 个文件夹` : ""}`;
 };
-const statusText = (h: MergeResult) => (h.status === "ok" ? `成功，${addedText(h)}` : h.status === "partial" ? `部分完成，${addedText(h)}` : "失败");
+// 退回还原点 / 替换母盘也记在这里：没有并入内容，只说成没成功
+const isSwap = (h: MergeResult) => h.reason.includes("还原点") || h.reason.includes("替换母盘");
+const statusText = (h: MergeResult) =>
+  isSwap(h) ? (h.status === "ok" ? "已完成" : h.status === "partial" ? "部分完成" : "失败") : h.status === "ok" ? `成功，${addedText(h)}` : h.status === "partial" ? `部分完成，${addedText(h)}` : "失败";
 
 /* ---------- 运行中 ---------- */
 function RunCard({ info }: { info: MergeInfo }) {
@@ -285,7 +291,7 @@ function RunCard({ info }: { info: MergeInfo }) {
     <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
       <Card>
         <CardTitle right={s.running ? <Spinner className="text-orange" /> : s.last?.status === "ok" ? <CheckCircle2 size={18} className="text-green" /> : <XCircle size={18} className="text-red" />}>
-          {s.running ? "正在合并" : "本次合并"}
+          {s.running ? "正在执行" : "上一次执行"}
         </CardTitle>
         <div className="mb-2 text-[14px] font-semibold">{s.step}</div>
         <Bar pct={s.progress * 100} h={8} color={s.running ? "linear-gradient(90deg,#ff9f0a,#ff375f)" : s.last?.status === "error" ? "var(--red)" : "var(--green)"} />
@@ -352,7 +358,7 @@ function HistoryRow({ h }: { h: MergeResult }) {
                   {e}
                 </div>
               ))}
-              {!h.added.length && !h.errors.length && <div className="text-label-2">没有需要并入的内容</div>}
+              {!h.added.length && !h.errors.length && <div className="text-label-2">{isSwap(h) ? "母盘已替换，所有玩家盘已重建" : "没有需要并入的内容"}</div>}
             </div>
           </motion.div>
         )}

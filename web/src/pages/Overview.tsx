@@ -49,7 +49,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   // 已用以存储池的真实占用为准；各盘之和对不上的部分（克隆改写过的共享数据、池里的其他文件）单列一项
   const segSum = segs.reduce((s, x) => s + x.bytes, 0);
   const used = pool ? Math.max(segSum, poolSize - (pool.free_bytes ?? 0)) : segSum;
-  if (used - segSum > used * 0.005) segs.push({ key: "other", label: "其他占用（改写过的共享数据等）", bytes: used - segSum, color: "#8e8e93" });
+  if (used - segSum > used * 0.005) segs.push({ key: "other", label: "其他占用（还原点、改写过的共享数据等）", bytes: used - segSum, color: "#8e8e93" });
 
   const rings = [
     { pct: players.length ? (online / players.length) * 100 : 0, from: "#ff2d55", to: "#ff6b9a", label: "在线玩家" },

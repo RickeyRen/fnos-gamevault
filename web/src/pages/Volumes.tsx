@@ -424,6 +424,14 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
           <span>脚本会：连上这块盘（开机自动连）→ 盘符沿用 Steam 里登记过的游戏库 → 在线扩到最大；以前装过的多连接计划任务会被移除。</span>
           <span className="truncate">{t?.iqn}</span>
         </div>
+        <div className="flex items-center justify-between gap-3 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12px]">
+          <span className="text-label-2">Steam 显示「没有互联网连接」、某个游戏一直下载不了？在那台电脑上运行修复脚本（会先退出 Steam，修完自动打开）</span>
+          <a href={p ? api.toolScriptUrl("steamfix", p) : undefined} download className="shrink-0">
+            <Button size="sm" variant="secondary" icon={<Download size={13} />} disabled={!p}>
+              修复 Steam 下载
+            </Button>
+          </a>
+        </div>
       </div>
     </Modal>
   );

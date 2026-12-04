@@ -3,12 +3,15 @@
 
 流程（所有玩家离线时执行）：
   1. 检查母盘和克隆都没有 iSCSI 客户端在线，取消它们的导出
-  2. 克隆只读挂载、母盘读写挂载（ntfs-3g，经 loop 设备按分区偏移挂载）
-  3. 读各盘 steamapps/appmanifest_*.acf，同一游戏取 buildid 最新的那份；母盘已有同版本则跳过
-  4. rsync 游戏目录 + acf 进母盘
-  5. 卸载，重建克隆（快照母盘），给每块克隆固定的磁盘 GUID / 卷标，避免和母盘冲突、保持 Windows 盘符
-  6. 恢复导出
+  2. 体检：每块盘的 NTFS 不能被 Windows 标成「需要检查」，否则不合并（坏的数据会扩散到所有玩家）
+  3. 给母盘留还原点（只留最近一份），出问题可以整体退回合并前
+  4. 克隆只读挂载、母盘读写挂载（ntfs-3g，经 loop 设备按分区偏移挂载）
+  5. 读各盘 steamapps/appmanifest_*.acf，同一游戏取 buildid 最新的那份；母盘已有同版本则跳过
+  6. rsync 游戏目录 + acf 进母盘；去掉 acf 里只属于某个账号的受限组件（见 steam_depots）
+  7. 卸载，重建克隆（快照母盘），给每块克隆固定的磁盘 GUID / 卷标，避免和母盘冲突、保持 Windows 盘符
+  8. 恢复导出
 复制出错时不会重建克隆（玩家数据不丢），只恢复导出。
+同一套「暂停导出 → 换母盘 → 重建克隆 → 恢复导出」也用于退回还原点、用体检修好的副本替换母盘。
 """
 
 import glob
@@ -361,6 +364,10 @@ class MergeRunner:
             busy = self.online_clients(topo)
             if busy and not force and not import_roots:
                 return {"ok": False, "blocked": True, "error": "有玩家在线：" + "、".join(busy) + "。请先关闭 Steam 并断开 iSCSI。"}
+            # 放在所有拒绝条件之后：确定要合并了，才去作废体检副本（定时合并每 10 分钟试一次，不能每次都作废）
+            guard = self.d["check_guard"]() if self.d.get("check_guard") else ""
+            if guard:
+                return {"ok": False, "error": guard}
             self.running = True
             self.log = []
             self.progress = 0.0
@@ -379,6 +386,153 @@ class MergeRunner:
                     busy.append(f"{v.get('owner') or v['name']}（{', '.join(c.get('client_ip', '') for c in t['active_clients'])}）")
         return busy
 
+    # ---------- 合并 / 换母盘共用的步骤 ----------
+    def _preflight(self, disks: List[Dict[str, Any]]) -> None:
+        """只读体检：NTFS 被 Windows 标成「需要检查」的盘不能参与合并，否则错误会被写进母盘、扩散到所有玩家。"""
+        import safety  # 延迟导入：safety 也依赖本模块
+        self._set("体检：检查每块盘的 NTFS 状态", 0.03)
+        problems = []
+        for v in disks:
+            who = v.get("owner") or v["name"]
+            if not wait_released(v["device_path"]):
+                self._log(f"{who} 的盘还被占用，体检可能读不到", "warn")
+            h = safety.ntfs_health(v["device_path"], v["name"])
+            if h.get("ok"):
+                continue
+            if h.get("dirty") and v.get("role") == "base":
+                problems.append(f"母盘 {v['name']} 被 Windows 标记为需要检查磁盘：先在「母盘」页做一次母盘体检")
+            elif h.get("dirty"):
+                problems.append(f"{who} 的盘被 Windows 标记为需要检查磁盘：在那台电脑上以管理员身份运行「chkdsk 盘符: /f」"
+                                f"（或者重启一次，让 Windows 开机时自动检查），然后再合并")
+            else:
+                problems.append(f"{who}（{v['name']}）的 NTFS 读不了：{h.get('error')}")
+        if problems:
+            raise RuntimeError("体检没通过，这次不合并：" + "；".join(problems))
+        self._log(f"体检通过：{len(disks)} 块盘的 NTFS 都正常")
+
+    def _clean_depots(self, base_lib: str) -> None:
+        """去掉母盘 acf 里只属于部分账号的组件（每次合并都整体过一遍，以前并进来的也一起清理）。"""
+        from steam_depots import DepotInfo, sanitize_acf
+        store = self.d.get("store")
+        if not store:
+            return
+        info = DepotInfo(store.get_setting, store.set_setting)
+        for f in sorted(glob.glob(os.path.join(base_lib, "steamapps", "appmanifest_*.acf"))):
+            if os.path.islink(f):
+                continue
+            try:
+                removed = sanitize_acf(f, info)
+            except OSError as e:
+                self._log(f"{os.path.basename(f)}: 读写失败 {e}", "warn")
+                continue
+            if removed:
+                with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                    name = _parse_acf(fh.read())["name"] or os.path.basename(f)
+                self._log(f"{name}：去掉只属于部分账号的组件 {', '.join(removed)}（拥有它的玩家，Steam 会自动补下载）")
+        info.save()
+        if info.offline:
+            self._log("这次连不上 Steam 组件信息接口（api.steamcmd.net），只按缓存和内置名单处理", "warn")
+
+    def _rebuild(self, clones: List[Dict[str, Any]], base: Dict[str, Any], result: Dict[str, Any]) -> None:
+        for c in clones:
+            if not wait_released(c["device_path"]):
+                self._log(f"{c['name']} 仍被占用，继续尝试重建", "error")
+            r = {"ok": False}
+            for _attempt in range(3):
+                r = self.d["refresh"](c, base)
+                if r.get("ok"):
+                    break
+                time.sleep(3)
+            if not r.get("ok"):
+                result["errors"].append(f"重建 {c['name']} 失败: {r.get('error')}")
+                self._log(f"重建 {c['name']} 失败: {r.get('error')}", "error")
+                continue
+            for _ in range(40):
+                if os.path.exists(c["device_path"]):
+                    break
+                time.sleep(0.25)
+            notes = fix_clone_identity(c["device_path"], c["name"], f"Steam-{c.get('owner') or c['name']}")
+            self._log(f"{c['name']} 已重建：" + "，".join(notes))
+
+    # ---------- 换母盘：退回还原点 / 用体检修好的副本替换 ----------
+    def start_swap(self, kind: str, source: str, label: str, after: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+        with self.lock:
+            if self.running:
+                return {"ok": False, "error": "合并或换母盘正在进行中"}
+            if self.d.get("scan_busy") and self.d["scan_busy"]():
+                return {"ok": False, "error": "正在扫描游戏库，约 1 分钟后再试"}
+            topo = self.topology()
+            if topo.get("error"):
+                return {"ok": False, "error": topo["error"]}
+            busy = self.online_clients(topo)
+            if busy:
+                return {"ok": False, "blocked": True, "error": "有玩家在线：" + "、".join(busy) + "。换母盘要重建所有玩家盘，请先让大家退出 Steam 并断开"}
+            self.running = True
+            self.log = []
+            self.progress = 0.0
+        threading.Thread(target=self._run_swap, args=(topo, kind, source, label, after), name="gv-swap", daemon=True).start()
+        return {"ok": True, "message": f"{label}已开始"}
+
+    def _run_swap(self, topo: Dict[str, Any], kind: str, source: str, label: str, after) -> None:
+        import safety
+        base, clones = topo["base"], topo["clones"]
+        result: Dict[str, Any] = {"started_at": int(time.time()), "reason": label, "status": "error", "added": [], "skipped": [], "bytes": 0, "errors": []}
+        ids = {base["id"], *[c["id"] for c in clones]}
+        saved_exports = [e for e in self.d["exports"]() if e["volume_id"] in ids]
+        try:
+            self._set(f"{label}：暂停导出", 0.05)
+            for e in saved_exports:
+                self.d["unexport"](e["iqn"])
+            for v in [base, *clones]:
+                wait_released(v["device_path"])
+            self._set(f"{label}：换母盘", 0.15)
+            r = safety.swap_in(base, source, kind)
+            if not r.get("ok"):
+                if r.get("old"):
+                    self._log(f"旧母盘保留为 {r['old']}，可以人工恢复", "error")
+                raise RuntimeError(r.get("error"))
+            self._log("母盘已换好")
+            for _ in range(80):
+                if os.path.exists(base["device_path"]):
+                    break
+                time.sleep(0.25)
+            self._set("用新母盘重建玩家盘", 0.4)
+            self._rebuild(clones, base, result)
+            if result["errors"]:
+                self._log(f"有玩家盘没重建成功，旧母盘先保留为 {r['old']}", "error")
+            else:
+                for n in safety.drop_old(base["engine"], r["old"], base["full_name"]):
+                    self._log(n)
+            result["status"] = "ok" if not result["errors"] else "partial"
+            if after:
+                after(result)
+        except Exception as e:  # noqa: BLE001
+            result["errors"].append(str(e))
+            self._log(str(e), "error")
+        finally:
+            self._set("恢复 iSCSI 导出", 0.95)
+            vols = {v["id"]: v for v in self.d["volumes"]()}
+            for e in saved_exports:
+                v = vols.get(e["volume_id"])
+                if v:
+                    rr = self.d["export"](v)
+                    self._log(f"已恢复导出 {v['name']}" if rr.get("ok") else f"恢复导出 {v['name']} 失败: {rr.get('error')}", "info" if rr.get("ok") else "error")
+            result["finished_at"] = int(time.time())
+            self.last_result = result
+            try:
+                self.d["store"].add_merge(result)
+            except Exception:  # noqa: BLE001
+                pass
+            summary = "完成" if result["status"] == "ok" else "；".join(result["errors"]) or "部分完成"
+            self.d["audit"]("base_" + kind, base["name"], result["status"], f"{label}：{summary}")
+            self._set(("完成：" if result["status"] != "error" else "失败：") + f"{label}，{summary}", 1.0)
+            self.running = False
+            if self.d.get("after"):
+                try:
+                    self.d["after"]()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _run(self, topo: Dict[str, Any], reason: str, import_roots: Optional[Dict[str, str]] = None) -> None:
         """普通合并：所有克隆离线，读克隆 → 写母盘 → 重建克隆。
         导入模式（import_roots）：从现成目录（如备份）写母盘，克隆不动；写完后若克隆都离线就顺手重建，
@@ -396,6 +550,15 @@ class MergeRunner:
                 self.d["unexport"](e["iqn"])
                 self._log(f"已暂停导出 {e['name']}")
             os.makedirs(MNT_ROOT, exist_ok=True)
+
+            self._preflight([base] if importing else [base, *clones])
+            self._set("给母盘留还原点（合并出问题时可以整体退回）", 0.035)
+            rp = self.d["restore_point"](base) if self.d.get("restore_point") else {"ok": True, "name": ""}
+            if not rp.get("ok"):
+                raise RuntimeError(f"留还原点失败，为安全起见不合并：{rp.get('error')}")
+            if rp.get("name"):
+                self._log(f"还原点 {rp['name']} 已建好")
+                result["restore_point"] = rp["name"]
 
             self._set("挂载磁盘", 0.04)
             mounts: List[Mounted] = []
@@ -448,6 +611,8 @@ class MergeRunner:
                     result["added"].append({"appid": p["appid"], "name": p["name"], "buildid": p["buildid"], "action": p["action"], "source": p["source"], "owners": p["owners"], "size_bytes": p["size_bytes"], "kind": "steam"})
                     result["bytes"] += p["size_bytes"]
 
+                self._clean_depots(base_lib)
+
                 # 非 Steam：盘根目录的其他文件夹，只增不删，同名文件取较新的（rsync -u）
                 names = list(sources.items())
                 for idx, (name, root) in enumerate(names):
@@ -497,25 +662,7 @@ class MergeRunner:
                                 saved_exports.append(e)
                 if rebuild:
                     self._set("用新母盘重建克隆盘", 0.9)
-                for c in rebuild:
-                    if not wait_released(c["device_path"]):
-                        self._log(f"{c['name']} 仍被占用，继续尝试重建", "error")
-                    r = {"ok": False}
-                    for attempt in range(3):
-                        r = self.d["refresh"](c, base)
-                        if r.get("ok"):
-                            break
-                        time.sleep(3)
-                    if not r.get("ok"):
-                        result["errors"].append(f"重建 {c['name']} 失败: {r.get('error')}")
-                        self._log(f"重建 {c['name']} 失败: {r.get('error')}", "error")
-                        continue
-                    for _ in range(40):
-                        if os.path.exists(c["device_path"]):
-                            break
-                        time.sleep(0.25)
-                    notes = fix_clone_identity(c["device_path"], c["name"], f"Steam-{c.get('owner') or c['name']}")
-                    self._log(f"{c['name']} 已重建：" + "，".join(notes))
+                self._rebuild(rebuild, base, result)
                 if importing and not rebuild and clones:
                     result["errors"].append("克隆盘未重建（有玩家在线），下次合并时会自动重建")
             result["status"] = "ok" if copied_ok and not result["errors"] else ("partial" if copied_ok else "error")

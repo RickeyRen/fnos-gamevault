@@ -137,6 +137,9 @@ class StorageEngine:
                 # 只管 GameVault 自己建的盘：飞牛虚拟机等其他应用的 zvol 不显示、不允许在这里删
                 if parts[12] != "yes" and f"/{GV_DATASET}/" not in name:
                     continue
+                # 还原点 / 体检副本 / 换母盘时的旧母盘：GameVault 内部用，不当成游戏盘显示
+                if name.split("@")[0].split("/")[-1].startswith("gvx_"):
+                    continue
                 used = _parse_int(parts[2])
                 avail = _parse_int(parts[3])
                 refer = _parse_int(parts[4])

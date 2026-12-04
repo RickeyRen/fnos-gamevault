@@ -87,6 +87,8 @@ def delete_volume(vol: Dict[str, Any], all_vols: List[Dict[str, Any]]) -> Dict[s
     if kids:
         return {"ok": False, "error": "这块盘还有克隆盘依赖它：" + "、".join(kids) + "。先删掉这些克隆盘"}
     if eng == "lvm-thin":
+        import safety
+        safety.remove_aux_of(vol)  # 这块盘的还原点 / 体检副本（不在卷列表里，不删会一直占着池子）
         rc, out, err = run_cmd(["lvremove", "-y", full], timeout=120)
     elif eng == "zfs":
         rc, out, err = run_cmd(["zfs", "destroy", "-r", full], timeout=120)

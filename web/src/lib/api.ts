@@ -1,4 +1,4 @@
-import type { AuditItem, BenchItem, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SystemInfo, Tuning } from "./types";
+import type { AuditItem, BenchItem, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SafetyInfo, SystemInfo, Tuning } from "./types";
 
 /** 会话过期 / 未登录：通知 AuthGate 回到登录页 */
 export const AUTH_EVENT = "gv-auth-required";
@@ -57,6 +57,14 @@ export const api = {
   deleteVolume: (b: { volume_id: string; confirm_name: string }) => post<ActionResult>("api/volumes/delete", b),
   fsList: (path: string) => req<FsList>(`api/fs/list?path=${encodeURIComponent(path)}`),
   mergeImport: (roots: Record<string, string>) => post<ActionResult>("api/merge/import", { roots }),
+  safety: () => req<SafetyInfo>("api/safety"),
+  rollback: (name: string) => post<ActionResult>("api/safety/rollback", { name }),
+  deleteRestorePoint: (name: string) => post<ActionResult>("api/safety/restore-point/delete", { name }),
+  checkStart: () => post<ActionResult>("api/check/start"),
+  checkDiscard: () => post<ActionResult>("api/check/discard"),
+  checkPromote: () => post<ActionResult>("api/check/promote"),
+  /** 母盘体检脚本 / 修复 Steam 下载脚本（不针对某块盘） */
+  toolScriptUrl: (mode: "check" | "steamfix", portal = "") => `api/client/script?mode=${mode}&portal=${encodeURIComponent(portal)}`,
   clientScriptUrl: (b: { volume_id: string; portal?: string; mcs?: number; clean?: boolean; pair?: boolean; mode?: "disconnect" }) =>
     `api/client/script?volume_id=${encodeURIComponent(b.volume_id)}&portal=${encodeURIComponent(b.portal ?? "")}&mcs=${b.mcs ?? 1}&clean=${b.clean ? 1 : 0}` +
     `${b.pair ? "&pair=1" : ""}${b.mode ? `&mode=${b.mode}` : ""}`,

@@ -407,3 +407,29 @@ export interface FsList {
   dirs: { name: string; path: string; steam?: boolean }[];
   steam_here?: boolean;
 }
+
+export interface RestorePoint {
+  name: string;
+  created_at: number;
+  bytes: number | null;
+}
+export type CheckStatus = "waiting" | "running" | "fixed" | "clean" | "failed" | "discarded" | "promoted";
+export interface BaseCheck {
+  status?: CheckStatus;
+  base_name?: string;
+  created_at?: number;
+  started_at?: number;
+  finished_at?: number;
+  initiator?: string;
+  exit_code?: number | null;
+  verdict_text?: string;
+  log?: string;
+  note?: string;
+}
+export interface SafetyInfo {
+  base: string;
+  engine: string;
+  restore_points: RestorePoint[];
+  check: BaseCheck;
+  busy: boolean;
+}

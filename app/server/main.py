@@ -24,6 +24,7 @@ if SERVER_DIR not in sys.path:
 from auth import Auth
 from benchmark import BenchmarkRunner
 import client_script
+import safety
 import system_check
 import volume_ops
 from clone_orchestrator import CloneOrchestrator
@@ -74,7 +75,7 @@ metrics = MetricsCollector(storage, history_len=180)
 orchestrator = CloneOrchestrator(storage, iscsi)
 bench = BenchmarkRunner(store)
 auth = Auth(store, DATA_DIR)
-PUBLIC_API = {"/api/pair", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
+PUBLIC_API = {"/api/pair", "/api/check/pair", "/api/check/report", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
 
 def _vol_device(engine: str, full_name: str) -> str:
     return f"/dev/zvol/{full_name}" if engine == "zfs" else f"/dev/{full_name}"
@@ -97,6 +98,8 @@ merger = MergeRunner({
     "audit": lambda *a: store.log_audit(*a),
     "after": lambda: _trigger_async_scan(),
     "scan_busy": lambda: _scan_running,
+    "restore_point": lambda base: safety.create_restore_point(base),
+    "check_guard": lambda: _check_guard(),
 })
 
 _scan_lock = threading.Lock()
@@ -257,6 +260,161 @@ def _pair(token: str, initiator: str) -> tuple:
     return 200, {"ok": True, "iqn": iscsi.iqn_for(vol["name"]), "message": "已配对"}
 
 
+# ---------- 母盘体检：母盘的可写副本临时导出给一台玩家电脑，在 Windows 上跑 chkdsk ----------
+CHECK_TTL = 12 * 3600
+CHECK_ACTIVE = ("waiting", "running", "fixed")  # 这几个状态下副本还在
+CHECK_EXPORT = "gvx_check"  # 体检副本的导出名（固定、短：副本卷名带母盘名，可能超过导出名长度上限）
+_check_lock = threading.RLock()
+
+
+def _check_state() -> dict:
+    return store.get_setting("base_check", {}) or {}
+
+
+def _check_save(st: dict) -> None:
+    st["updated_at"] = int(time.time())
+    store.set_setting("base_check", st)
+
+
+def _check_public(st: dict) -> dict:
+    return {k: v for k, v in st.items() if k not in ("token_id", "chap_user", "chap_pass")}
+
+
+def _check_close(st: dict, status: str, note: str = "") -> dict:
+    """取消导出、删副本，把状态定为终态。"""
+    if st.get("iqn"):
+        iscsi.unexport(st["iqn"])
+    safety.destroy_check_copy(st.get("engine", ""), st.get("copy_full", ""))
+    st.update({"status": status, "copy_full": "", "copy_device": "", "iqn": "", "token_id": ""})
+    if note:
+        st["note"] = note
+    _check_save(st)
+    return st
+
+
+def _check_guard() -> str:
+    """合并前调用：体检进行中不让合并；有修好但没用的副本，合并会改写母盘，副本作废。"""
+    with _check_lock:
+        st = _check_state()
+        if st.get("status") in ("waiting", "running"):
+            return "母盘体检正在进行：等体检完成，或在「母盘」页结束体检后再合并"
+        if st.get("status") == "fixed":
+            _check_close(st, "discarded", "合并改写了母盘，修好的副本已作废；需要的话合并后再做一次体检")
+    return ""
+
+
+def _check_start() -> dict:
+    with _check_lock:
+        st = _check_state()
+        if st.get("status") in CHECK_ACTIVE:
+            return {"ok": False, "error": "已经有一次体检没结束，先结束它"}
+        if merger.running:
+            return {"ok": False, "error": "正在合并或换母盘，完成后再体检"}
+        topo = merger.topology()
+        if topo.get("error"):
+            return {"ok": False, "error": topo["error"]}
+        base = topo["base"]
+        c = safety.create_check_copy(base)
+        if not c.get("ok"):
+            return {"ok": False, "error": f"建母盘副本失败：{c.get('error')}"}
+        st = {"status": "waiting", "engine": base["engine"], "base_id": base["id"], "base_name": base["name"],
+              "copy_full": c["full"], "copy_name": c["name"], "copy_device": c["device"], "created_at": int(time.time()),
+              "chap_user": "gvcheck", "chap_pass": secrets.token_urlsafe(12)[:16], "token_id": "", "initiator": "", "iqn": "",
+              "exit_code": None, "log": "", "note": ""}
+        _check_save(st)
+    store.log_audit("base_check", base["name"], "ok", "开始母盘体检：已建好副本 " + c["name"])
+    return {"ok": True}
+
+
+def _check_script(portal: str) -> Optional[bytes]:
+    with _check_lock:
+        st = _check_state()
+        if st.get("status") not in ("waiting", "running"):
+            return None
+        token = secrets.token_urlsafe(24)
+        st["token_id"] = Auth._tid(token)
+        _check_save(st)
+    base_url = f"http://{portal}:{PORT}"
+    return client_script.build_check(portal=portal, nas_ips=[x["ip"] for x in _nas_ips()], pair_url=base_url + "/api/check/pair",
+                                     report_url=base_url + "/api/check/report", token=token,
+                                     chap_user=st["chap_user"], chap_pass=st["chap_pass"]).encode("utf-8")
+
+
+def _check_pair(token: str, initiator: str) -> tuple:
+    initiator = (initiator or "").strip().lower()
+    if not iscsi.IQN_RE.match(initiator):
+        return 400, {"ok": False, "error": "电脑标识不合法"}
+    with _check_lock:
+        st = _check_state()
+        if not token or st.get("token_id") != Auth._tid(token) or st.get("status") not in ("waiting", "running"):
+            return 403, {"ok": False, "error": "体检脚本已失效：回到 GameVault 网页重新下载"}
+        if merger.running:
+            return 409, {"ok": False, "error": "NAS 正在合并或换母盘，完成后再体检"}
+        acc = {"initiators": [initiator], "chap_user": st["chap_user"], "chap_pass": st["chap_pass"]}
+        res = iscsi.apply_access(st["iqn"], acc) if st.get("iqn") else iscsi.export_block(CHECK_EXPORT, st["copy_device"], access=acc)
+        if not res.get("ok"):
+            return 500, {"ok": False, "error": res.get("error") or "导出体检副本失败"}
+        st["iqn"] = st.get("iqn") or res["iqn"]
+        st["initiator"] = initiator
+        _check_save(st)
+    return 200, {"ok": True, "iqn": st["iqn"]}
+
+
+def _check_report(token: str, stage: str, code, log: str) -> tuple:
+    with _check_lock:
+        st = _check_state()
+        if not token or st.get("token_id") != Auth._tid(token) or st.get("status") not in ("waiting", "running"):
+            return 403, {"ok": False, "error": "体检脚本已失效"}
+        if stage == "running":
+            st["status"] = "running"
+            st["started_at"] = int(time.time())
+            _check_save(st)
+            return 200, {"ok": True}
+        try:
+            code = int(code)
+        except (TypeError, ValueError):
+            code = -1
+        meaning = safety.chkdsk_meaning(code)
+        st.update({"exit_code": code, "log": str(log or "")[-8000:], "finished_at": int(time.time()), "verdict_text": meaning["text"]})
+        if st.get("iqn"):
+            iscsi.unexport(st["iqn"])
+            st["iqn"] = ""
+        if meaning["verdict"] == "fixed":
+            st["status"] = "fixed"
+            st["token_id"] = ""
+            _check_save(st)
+        else:
+            _check_close(st, meaning["verdict"])
+    store.log_audit("base_check", st.get("base_name", ""), "ok" if meaning["verdict"] == "clean" else "warn",
+                    f"母盘体检结果：{meaning['text']}（chkdsk 退出码 {code}）")
+    return 200, {"ok": True}
+
+
+def _check_promote() -> dict:
+    with _check_lock:
+        st = _check_state()
+        if st.get("status") != "fixed" or not st.get("copy_full"):
+            return {"ok": False, "error": "没有可用的修好副本"}
+        topo = merger.topology()
+        if topo.get("error") or topo["base"]["id"] != st.get("base_id"):
+            return {"ok": False, "error": "母盘已经变了，这份副本不能再用"}
+
+        def after(res: dict) -> None:
+            with _check_lock:
+                cur = _check_state()
+                cur.update({"status": "promoted", "copy_full": "", "copy_device": "", "note": "已用修好的副本替换母盘，所有玩家盘已重建"})
+                _check_save(cur)
+
+        return merger.start_swap("check", st["copy_full"], "用体检修好的副本替换母盘", after=after)
+
+
+def _check_expire() -> None:
+    with _check_lock:
+        st = _check_state()
+        if st.get("status") in ("waiting", "running") and time.time() - st.get("created_at", 0) > CHECK_TTL:
+            _check_close(st, "failed", "超过 12 小时没有完成，副本已删除")
+
+
 def _reconcile_exports() -> None:
     """configfs 重启后会清空：按数据库记录把导出补回来。"""
     if merger.running or not _export_hold.acquire(blocking=False):
@@ -322,6 +480,10 @@ def _merge_loop() -> None:
     last_try = 0.0
     while True:
         time.sleep(60)
+        try:
+            _check_expire()
+        except Exception as e:  # noqa: BLE001
+            print(f"check expire error: {e}", flush=True)
         try:
             sch = _merge_schedule()
             if not sch.get("enabled"):
@@ -599,6 +761,17 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                 "error": topo.get("error", ""),
             })
 
+        if path == "/api/safety":
+            topo = merger.topology()
+            base = None if topo.get("error") else topo["base"]
+            return self._send_json({
+                "base": base["name"] if base else "",
+                "engine": base["engine"] if base else "",
+                "restore_points": safety.list_restore_points(base) if base else [],
+                "check": _check_public(_check_state()),
+                "busy": merger.running,
+            })
+
         if path == "/api/audit":
             return self._send_json({"items": store.list_audit(50)})
 
@@ -614,6 +787,30 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                 "fnos_iscsi": {"present": iscsi.fnos_present(), "sync": iscsi.sync_state(),
                                "running": run_cmd(["systemctl", "is-active", "iscsimgr_service"], timeout=5)[1].strip() == "active"},
             })
+
+        if path == "/api/client/script" and (qs.get("mode") or [""])[0] in ("check", "steamfix"):
+            mode = qs["mode"][0]
+            ips = [x["ip"] for x in _nas_ips()]
+            portal = (qs.get("portal") or [""])[0] or _best_portal()
+            if portal not in ips:
+                return self._send_json({"ok": False, "error": "门户 IP 不是本机地址"}, 400)
+            if mode == "check":
+                data = _check_script(portal)
+                if data is None:
+                    return self._send_json({"ok": False, "error": "现在没有进行中的母盘体检，先在「母盘」页点「开始体检」"}, 409)
+                fname = "GameVault-母盘体检.cmd"
+            else:
+                data = client_script.build_steamfix().encode("utf-8")
+                fname = "GameVault-修复Steam下载.cmd"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f"attachment; filename=\"GameVault-{mode}.cmd\"; filename*=UTF-8''{quote(fname)}")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            store.log_audit("client_script", mode, "ok", "下载母盘体检脚本" if mode == "check" else "下载修复 Steam 下载脚本")
+            return
 
         if path == "/api/client/script":
             vid = (qs.get("volume_id") or [""])[0]
@@ -732,6 +929,51 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             if res.get("ok"):
                 auth._clear_attempts("pair:" + self._ip())
             return self._send_json(res, code)
+
+        if path in ("/api/check/pair", "/api/check/report"):  # 公开接口：凭体检脚本里的一次性码，按来源 IP 限流
+            if not auth._take_attempt("check:" + self._ip()):
+                return self._send_json({"ok": False, "error": "尝试次数太多，请 5 分钟后再试"}, 429)
+            if path == "/api/check/pair":
+                code, res = _check_pair(str(body.get("token", "")), str(body.get("initiator", "")))
+            else:
+                code, res = _check_report(str(body.get("token", "")), str(body.get("stage", "")), body.get("exit_code"), str(body.get("log", "")))
+            if res.get("ok"):
+                auth._clear_attempts("check:" + self._ip())
+            return self._send_json(res, code)
+
+        if path == "/api/check/start":
+            return self._send_json(_check_start())
+
+        if path == "/api/check/discard":
+            with _check_lock:
+                st = _check_state()
+                if st.get("status") not in CHECK_ACTIVE:
+                    return self._send_json({"ok": False, "error": "没有进行中的体检"})
+                _check_close(st, "discarded", "已手动结束体检，副本已删除")
+            store.log_audit("base_check", st.get("base_name", ""), "ok", "结束母盘体检，删除副本")
+            return self._send_json({"ok": True})
+
+        if path == "/api/check/promote":
+            return self._send_json(_check_promote())
+
+        if path == "/api/safety/rollback":
+            topo = merger.topology()
+            if topo.get("error"):
+                return self._send_json({"ok": False, "error": topo["error"]})
+            name = str(body.get("name", ""))
+            if name not in {r["name"] for r in safety.list_restore_points(topo["base"])}:
+                return self._send_json({"ok": False, "error": "找不到这个还原点"})
+            if _check_state().get("status") in CHECK_ACTIVE:
+                return self._send_json({"ok": False, "error": "母盘体检还没结束，先在下面结束体检"})
+            return self._send_json(merger.start_swap("restore", name, "退回合并前的还原点"))
+
+        if path == "/api/safety/restore-point/delete":
+            topo = merger.topology()
+            if topo.get("error") or merger.running:
+                return self._send_json({"ok": False, "error": topo.get("error") or "正在合并或换母盘"})
+            res = safety.delete_restore_point(topo["base"], str(body.get("name", "")))
+            store.log_audit("restore_point_delete", topo["base"]["name"], "ok" if res.get("ok") else "error", str(body.get("name", "")))
+            return self._send_json(res)
 
         if path == "/api/library/scan":
             started = _trigger_async_scan()

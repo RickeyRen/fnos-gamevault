@@ -27,7 +27,8 @@ GameVault 以 root 身份运行在 NAS 上，能创建、重建和删除块设�
 - 数据库和日志文件权限为 600（里面有 CHAP 密码和密码哈希）。
 - 首次安装若跳过了安装向导的密码设置，第一个打开网页的人会被要求设置密码：装完请立即设置。首次设置只接受用 IP / 本机名访问，防止 DNS 重绑定。
 
-- 隐私：后端不联网、不上报任何数据；游戏库和合并页面里的游戏封面由浏览器直接从 Steam 官方 CDN（`cdn.cloudflare.steamstatic.com`）按 AppID 加载。
+- 隐私：后端不上报任何数据。唯一的联网是合并时按游戏编号（AppID）向 `api.steamcmd.net` 查询 Steam 公开的组件信息，用来去掉只属于部分账号的组件；请求里只有 AppID，没有账号、IP 以外的任何信息，结果缓存 14 天，连不上时改用内置名单。游戏库和合并页面里的游戏封面由浏览器直接从 Steam 官方 CDN（`cdn.cloudflare.steamstatic.com`）按 AppID 加载。
+- 母盘体检的两个公开接口（`/api/check/pair`、`/api/check/report`）只认体检脚本里的一次性码（数据库里只存哈希），按来源 IP 限流；体检副本只导出给登记的那台电脑，并开 CHAP。
 
 ## Reporting (English)
 

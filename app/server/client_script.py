@@ -50,24 +50,7 @@ if ($CleanFnos) {
 # 选 NAS 地址：优先用和这台电脑在同一网段、能直接连通的那个。
 # 跨网段要经过路由器，路由器 / 旁路网关上如果开着代理（Surge、Clash 等），iSCSI 会被代理接管转发：
 # 登录经常超时（连上要等几分钟），连上后速度也受限。
-function Ip2N([string]$ip) { $b = ([Net.IPAddress]::Parse($ip)).GetAddressBytes(); [uint64]$b[0] * 16777216 + [uint64]$b[1] * 65536 + [uint64]$b[2] * 256 + [uint64]$b[3] }
-function SameNet([string]$a, [string]$b, [int]$len) {
-    if ($len -le 0 -or $len -gt 32) { return $false }
-    $blk = [uint64][math]::Pow(2, 32 - $len)
-    return [math]::Floor((Ip2N $a) / $blk) -eq [math]::Floor((Ip2N $b) / $blk)
-}
-function CanReach([string]$ip) {
-    $c = New-Object Net.Sockets.TcpClient
-    try { return ($c.ConnectAsync($ip, 3260).Wait(2000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
-}
-$localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" })
-$best = $null
-foreach ($n in (@($Portal) + @($NasIps | Where-Object { $_ -ne $Portal }))) {
-    foreach ($l in $localIps) {
-        if ((SameNet $n $l.IPAddress $l.PrefixLength) -and (CanReach $n)) { $best = $n; break }
-    }
-    if ($best) { break }
-}
+__PICK__
 if ($best -and $best -ne $Portal) {
     Say "改用和这台电脑同一网段的 NAS 地址 $best（直连，不经过路由器 / 代理）"
     if ($PairUrl) { $PairUrl = $PairUrl.Replace("//${Portal}:", "//${best}:") }
@@ -229,6 +212,7 @@ if ($Mcs -gt 1) {
     }
 }
 
+Grant-SteamLib "${Letter}:\SteamLibrary"
 $lib = "${Letter}:\SteamLibrary\steamapps"
 $n = (Get-ChildItem $lib -Filter "appmanifest_*.acf" -ErrorAction SilentlyContinue).Count
 $vol = Get-Volume -DriveLetter $Letter
@@ -246,6 +230,55 @@ if ($n -eq 0) {
 if ($n -gt 0 -and -not $registered) { Warn "Steam 里还没有这个库：Steam → 设置 → 存储空间 → 添加驱动器 → 选 ${Letter}:\SteamLibrary" }
 elseif ($n -gt 0) { Write-Host "Steam 库已登记，重启 Steam 就能看到全部游戏" -ForegroundColor Green }
 Write-Host "战网 / 米哈游 / WeGame 等启动器：第一次在启动器里选「定位游戏」，指到 ${Letter}:\ 下对应文件夹" -ForegroundColor Green
+'''
+
+
+# 选 NAS 地址：优先用和这台电脑在同一网段、能直接连通的那个（连接脚本和体检脚本共用）
+PICK_PORTAL = r'''function Ip2N([string]$ip) { $b = ([Net.IPAddress]::Parse($ip)).GetAddressBytes(); [uint64]$b[0] * 16777216 + [uint64]$b[1] * 65536 + [uint64]$b[2] * 256 + [uint64]$b[3] }
+function SameNet([string]$a, [string]$b, [int]$len) {
+    if ($len -le 0 -or $len -gt 32) { return $false }
+    $blk = [uint64][math]::Pow(2, 32 - $len)
+    return [math]::Floor((Ip2N $a) / $blk) -eq [math]::Floor((Ip2N $b) / $blk)
+}
+function CanReach([string]$ip) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { return ($c.ConnectAsync($ip, 3260).Wait(2000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+}
+$localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" })
+$best = $null
+foreach ($n in (@($Portal) + @($NasIps | Where-Object { $_ -ne $Portal }))) {
+    foreach ($l in $localIps) {
+        if ((SameNet $n $l.IPAddress $l.PrefixLength) -and (CanReach $n)) { $best = $n; break }
+    }
+    if ($best) { break }
+}
+'''
+
+# Steam 库目录要让普通用户能写：Steam 不以管理员身份运行（UAC 下管理员组是「仅拒绝」），
+# 只给了 SYSTEM / Administrators 的目录（比如以前出过错的 steamapps\downloading）会让下载报「磁盘写入错误」
+GRANT_FN = r'''
+function HasUserWrite([string]$p) {
+    try { $acl = Get-Acl -LiteralPath $p } catch { return $true }
+    $mod = [Security.AccessControl.FileSystemRights]::Modify
+    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -eq "Allow" -and @("S-1-5-11", "S-1-5-32-545", "S-1-1-0") -contains $r.IdentityReference.Value -and ($r.FileSystemRights -band $mod) -eq $mod) { return $true }
+    }
+    return $false
+}
+function Grant-SteamLib([string]$lib) {
+    $sa = Join-Path $lib "steamapps"
+    if (-not (Test-Path -LiteralPath $sa)) { return }
+    $dirs = @($lib, $sa) + @(Get-ChildItem -LiteralPath $sa -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+            @(Get-ChildItem -LiteralPath (Join-Path $sa "common") -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    $fixed = 0
+    foreach ($d in $dirs) {
+        if (HasUserWrite $d) { continue }
+        if ($fixed -eq 0) { Write-Host "[GameVault] 修复 Steam 库目录权限（第一次可能要几分钟）" -ForegroundColor Cyan }
+        $null = icacls $d /grant "*S-1-5-11:(OI)(CI)M" /T /C /Q 2>&1
+        $fixed++
+    }
+    if ($fixed) { Write-Host "[GameVault] 已修复 $fixed 个目录的权限：Steam 能正常写入了" -ForegroundColor Cyan }
+}
 '''
 
 
@@ -275,7 +308,7 @@ def build_cmd(player: str, iqn: str, portal: str, nas_ips, mcs: int = 8, chap_us
         f"$PairToken = {_ps_str(pair_token)}",
         "$GvMcs = @'\n" + gv + "'@",
     ])
-    return _wrap(head + "\n" + PS_BODY)
+    return _wrap(head + "\n" + GRANT_FN + PS_BODY.replace("__PICK__", PICK_PORTAL))
 
 
 DISCONNECT_BODY = r'''
@@ -320,6 +353,208 @@ Write-Host "[GameVault] 已安全断开，以后开机也不会再自动连接�
 def build_disconnect(iqn: str) -> str:
     """安全断开一块盘：先把缓存写回、让磁盘脱机，再取消开机自动连接并断开。"""
     return _wrap(f"$Iqn = {_ps_str(iqn)}\n" + DISCONNECT_BODY)
+
+
+STEAMFIX_BODY = r"""
+$ErrorActionPreference = "Continue"
+function Say($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Cyan }
+$steam = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+if (-not $steam) { $steam = (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam" -ErrorAction SilentlyContinue).InstallPath }
+if (-not $steam -or -not (Test-Path $steam)) { Write-Host "这台电脑上没找到 Steam" -ForegroundColor Red; exit 1 }
+$steam = $steam -replace "/", "\"
+$exe = Join-Path $steam "steam.exe"
+
+# 1. 先退出 Steam：它开着时会把游戏记录文件写回去，改了也白改
+$wasRunning = [bool](Get-Process steam -ErrorAction SilentlyContinue)
+if ($wasRunning) {
+    Say "正在退出 Steam（正在下载的内容会暂停，修完会自动重新打开）"
+    Start-Process $exe -ArgumentList "-shutdown"
+    for ($i = 0; $i -lt 90 -and (Get-Process steam -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Process steam -ErrorAction SilentlyContinue) {
+        Write-Host "Steam 没有退出：请手动完全退出 Steam（任务栏右下角 Steam 图标 → 右键 → 退出），再运行一次" -ForegroundColor Red
+        exit 1
+    }
+}
+
+# 2. 从 Steam 下载日志里找被拒绝的组件：合并时从别的玩家那里带过来、这个账号没有权限的那种
+$bad = @{}
+foreach ($f in @("content_log.txt", "content_log.previous.txt")) {
+    $p = Join-Path $steam "logs\$f"
+    if (-not (Test-Path $p)) { continue }
+    $txt = Get-Content $p -Raw -ErrorAction SilentlyContinue
+    foreach ($m in [regex]::Matches("$txt", "App: (\d+), Depot: (\d+)[^\r\n]*Access Denied")) {
+        $app = $m.Groups[1].Value
+        if (-not $bad.ContainsKey($app)) { $bad[$app] = New-Object "System.Collections.Generic.HashSet[string]" }
+        $null = $bad[$app].Add($m.Groups[2].Value)
+    }
+}
+
+# 3. 所有 Steam 库
+$libs = @($steam)
+$vdf = Join-Path $steam "steamapps\libraryfolders.vdf"
+if (Test-Path $vdf) {
+    foreach ($m in [regex]::Matches((Get-Content $vdf -Raw), '"path"\s+"([^"]+)"')) { $libs += ($m.Groups[1].Value -replace "\\\\", "\") }
+}
+$libs = @($libs | Select-Object -Unique)
+
+function Strip([string]$path, $drop) {
+    $lines = [IO.File]::ReadAllLines($path)
+    $out = New-Object "System.Collections.Generic.List[string]"
+    $removed = @(); $in = $false; $depth = 0; $i = 0
+    while ($i -lt $lines.Count) {
+        $t = $lines[$i].Trim()
+        if (-not $in -and $t -eq '"InstalledDepots"') { $in = $true; $depth = 0 }
+        elseif ($in) {
+            if ($t -eq "{") { $depth++ }
+            elseif ($t -eq "}") { $depth--; if ($depth -eq 0) { $in = $false } }
+            elseif ($depth -eq 1 -and $t -match '^"(\d+)"$' -and $drop.Contains($Matches[1]) -and ($i + 1) -lt $lines.Count -and $lines[$i + 1].Trim() -eq "{") {
+                $removed += $Matches[1]
+                $j = $i + 2; $d = 1
+                while ($j -lt $lines.Count -and $d -gt 0) { $tt = $lines[$j].Trim(); if ($tt -eq "{") { $d++ } elseif ($tt -eq "}") { $d-- }; $j++ }
+                $i = $j
+                continue
+            }
+        }
+        $out.Add($lines[$i]); $i++
+    }
+    if ($removed.Count -gt 0) {
+        Copy-Item -LiteralPath $path -Destination "$path.gv-bak" -Force
+        [IO.File]::WriteAllLines($path, $out, (New-Object Text.UTF8Encoding $false))
+    }
+    return $removed
+}
+
+$fixedGames = 0
+foreach ($lib in $libs) {
+    foreach ($app in $bad.Keys) {
+        $acf = Join-Path $lib "steamapps\appmanifest_$app.acf"
+        if (-not (Test-Path -LiteralPath $acf)) { continue }
+        $r = @(Strip $acf $bad[$app])
+        if ($r.Count -gt 0) {
+            $name = if ((Get-Content -LiteralPath $acf -Raw) -match '"name"\s+"([^"]+)"') { $Matches[1] } else { "游戏 $app" }
+            Say "$name：去掉了这个账号没有权限的组件 $($r -join ', ')（原文件备份为 .gv-bak）"
+            $fixedGames++
+        }
+    }
+    # GameVault 的盘（iSCSI 连接的）顺手检查目录权限
+    if ($lib -match "^([A-Za-z]):") {
+        $bus = (Get-Partition -DriveLetter $Matches[1] -ErrorAction SilentlyContinue | Get-Disk -ErrorAction SilentlyContinue).BusType
+        if ("$bus" -eq "iSCSI") { Grant-SteamLib $lib }
+    }
+}
+if ($fixedGames -eq 0) { Say "没发现被拒绝的组件。如果某个游戏仍然下载不了，先在 Steam 里让它下载一次、看到报错后再运行本脚本" }
+
+if ($wasRunning -or $fixedGames -gt 0) {
+    Say "重新打开 Steam"
+    # 用资源管理器打开，Steam 以普通权限运行（直接从管理员窗口启动会让 Steam 也变成管理员）
+    Start-Process explorer.exe -ArgumentList "`"$exe`""
+}
+Write-Host "[GameVault] 修复完成" -ForegroundColor Green
+"""
+
+
+def build_steamfix() -> str:
+    """修复 Steam「没有互联网连接」：去掉游戏记录里这个账号没有权限的组件，并修复 Steam 库目录权限。"""
+    return _wrap(GRANT_FN + STEAMFIX_BODY)
+
+
+CHECK_BODY = r"""
+$ErrorActionPreference = "Stop"
+function Say($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Cyan }
+function Warn($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Yellow }
+[Net.WebRequest]::DefaultWebProxy = New-Object Net.WebProxy
+function Post($url, $obj) {
+    $b = $obj | ConvertTo-Json -Compress
+    return Invoke-RestMethod -Uri $url -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 60 -UseBasicParsing
+}
+function Report($stage, $code, $log) {
+    try { $null = Post $ReportUrl @{ token = $Token; stage = $stage; exit_code = $code; log = $log } }
+    catch { Warn "没能把结果传回 NAS：$($_.Exception.Message)" }
+}
+
+Set-Service MSiSCSI -StartupType Automatic
+Start-Service MSiSCSI
+__PICK__
+if ($best -and $best -ne $Portal) {
+    $PairUrl = $PairUrl.Replace("//${Portal}:", "//${best}:"); $ReportUrl = $ReportUrl.Replace("//${Portal}:", "//${best}:")
+    $Portal = $best
+}
+
+$ini = (Get-InitiatorPort -ErrorAction SilentlyContinue | Where-Object ConnectionType -eq "iSCSI" | Select-Object -First 1).NodeAddress
+if (-not $ini) { $ini = (Get-CimInstance -Namespace root\wmi -ClassName MSiSCSIInitiator_MethodClass -ErrorAction SilentlyContinue).iSCSINodeName }
+if (-not $ini) { Write-Host "读不到这台电脑的 iSCSI 标识，请重启电脑后再运行一次" -ForegroundColor Red; exit 1 }
+Say "向 NAS 登记这台电脑（$ini）"
+try { $r = Post $PairUrl @{ token = $Token; initiator = $ini } }
+catch {
+    $msg = "$($_.ErrorDetails.Message)"
+    try { $msg = ($msg | ConvertFrom-Json).error } catch {}
+    if (-not $msg) { $msg = $_.Exception.Message }
+    Write-Host "登记失败：$msg" -ForegroundColor Red
+    exit 1
+}
+$Iqn = $r.iqn
+
+$hadPortal = [bool](Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object TargetPortalAddress -eq $Portal)
+if (-not $hadPortal) { New-IscsiTargetPortal -TargetPortalAddress $Portal | Out-Null }
+Update-IscsiTargetPortal -TargetPortalAddress $Portal -ErrorAction SilentlyContinue | Out-Null
+
+$disk = $null; $code = -1; $log = ""
+try {
+    # 不设成开机自动连接：体检完就断开
+    $a = @{ NodeAddress = $Iqn; TargetPortalAddress = $Portal; IsPersistent = $false; AuthenticationType = "ONEWAYCHAP"; ChapUsername = $ChapUser; ChapSecret = $ChapPass }
+    $job = Start-Job -ScriptBlock { param($a) Connect-IscsiTarget @a | Out-Null } -ArgumentList $a
+    if (-not (Wait-Job $job -Timeout 90)) { Stop-Job $job -ErrorAction SilentlyContinue }
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 30 -and -not $disk; $i++) {
+        Start-Sleep 1
+        $disk = Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $Iqn | Get-Disk -ErrorAction SilentlyContinue
+    }
+    if (-not $disk) { throw "连不上体检副本（90 秒内没看到磁盘）" }
+    if ($disk.IsOffline) { Set-Disk -Number $disk.Number -IsOffline $false }
+    if ($disk.IsReadOnly) { Set-Disk -Number $disk.Number -IsReadOnly $false }
+    $part = Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq "Basic" | Sort-Object Size -Descending | Select-Object -First 1
+    if (-not $part) { throw "副本上没有找到 NTFS 分区" }
+    if (-not $part.DriveLetter -or "$($part.DriveLetter)" -notmatch "[A-Z]") {
+        Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -AssignDriveLetter
+        $part = Get-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber
+    }
+    $L = "$($part.DriveLetter)"
+    Say "母盘副本已挂到 ${L}:，开始 chkdsk。2 TB 的游戏盘大约要 5 到 30 分钟，期间不要关这个窗口"
+    Report "running" $null ""
+    $out = Join-Path $env:TEMP "gv-chkdsk.txt"
+    cmd /c "chcp 65001 >nul & chkdsk ${L}: /f /x > `"$out`" 2>&1"
+    $code = $LASTEXITCODE
+    $log = (Get-Content $out -Encoding UTF8 -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
+    Remove-Item $out -ErrorAction SilentlyContinue
+} catch {
+    $log = "出错：" + $_.Exception.Message
+    $code = -1
+} finally {
+    if ($disk) { Set-Disk -Number $disk.Number -IsOffline $true -ErrorAction SilentlyContinue }
+    Disconnect-IscsiTarget -NodeAddress $Iqn -Confirm:$false -ErrorAction SilentlyContinue
+    if (-not $hadPortal) { Remove-IscsiTargetPortal -TargetPortalAddress $Portal -Confirm:$false -ErrorAction SilentlyContinue }
+}
+Report "done" $code $log
+Write-Host ""
+if ($code -eq 0 -or $code -eq 2) { Write-Host "[GameVault] 体检完成：母盘没有发现问题" -ForegroundColor Green; exit 0 }
+if ($code -eq 1) { Write-Host "[GameVault] 体检完成：发现并修好了错误（修在副本上，母盘没动）。回到 GameVault 网页，决定要不要用修好的副本替换母盘" -ForegroundColor Yellow; exit 0 }
+Write-Host "[GameVault] 体检没完成：$log" -ForegroundColor Red
+exit 1
+"""
+
+
+def build_check(portal: str, nas_ips, pair_url: str, report_url: str, token: str, chap_user: str, chap_pass: str) -> str:
+    """母盘体检：把母盘的副本临时连到这台电脑，跑 chkdsk /f，把结果传回 NAS，再断开。"""
+    head = "\n".join([
+        f"$Portal = {_ps_str(portal)}",
+        "$NasIps = @(" + ",".join(_ps_str(i) for i in nas_ips) + ")",
+        f"$PairUrl = {_ps_str(pair_url)}",
+        f"$ReportUrl = {_ps_str(report_url)}",
+        f"$Token = {_ps_str(token)}",
+        f"$ChapUser = {_ps_str(chap_user)}",
+        f"$ChapPass = {_ps_str(chap_pass)}",
+    ])
+    return _wrap(head + "\n" + CHECK_BODY.replace("__PICK__", PICK_PORTAL))
 
 
 def _wrap(ps: str) -> str:
