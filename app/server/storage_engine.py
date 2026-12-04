@@ -434,13 +434,19 @@ class StorageEngine:
                         })
 
         # Estimate shared bytes for LVM-thin clones relative to origin
+        # 精简快照的 data_percent 是它引用的全部块（大部分和母盘是同一份）。
+        # 和 ZFS 统一口径：used_bytes = 这块盘自己多占的（估算：引用量 - 母盘引用量），
+        # refer_bytes = 引用的全部，shared_bytes = 和母盘共用的部分。
+        # 改写过的共享块不会让引用量变大，所以这里只是下限；精确值要 thin_ls，飞牛上没有。
+        # 池的真实占用以 pool 的 alloc_bytes 为准，界面上差额显示为「其他占用」。
         by_name = {v["full_name"]: v for v in vols}
+        ref = {v["full_name"]: v["used_bytes"] for v in vols}
         for v in vols:
             if v["origin"] and v["origin"] in by_name:
-                orig_used = by_name[v["origin"]]["used_bytes"]
-                # Thin snapshot reports total referenced blocks in data_percent; exclusive delta is smaller.
-                # Mark base shared size for dashboard reporting.
-                v["shared_bytes"] = min(orig_used, v["used_bytes"])
+                r, o = ref[v["full_name"]], ref[v["origin"]]
+                v["refer_bytes"] = r
+                v["shared_bytes"] = min(o, r)
+                v["used_bytes"] = max(0, r - o)
         return pools, vols, snaps
 
     # ---------- Physical Disks + SMART ----------

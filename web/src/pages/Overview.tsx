@@ -46,7 +46,10 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
 
   const segs = storageSegments(vols);
   const poolSize = pool?.size_bytes ?? 0;
-  const used = segs.reduce((s, x) => s + x.bytes, 0);
+  // 已用以存储池的真实占用为准；各盘之和对不上的部分（克隆改写过的共享数据、池里的其他文件）单列一项
+  const segSum = segs.reduce((s, x) => s + x.bytes, 0);
+  const used = pool ? Math.max(segSum, poolSize - (pool.free_bytes ?? 0)) : segSum;
+  if (used - segSum > used * 0.005) segs.push({ key: "other", label: "其他占用（改写过的共享数据等）", bytes: used - segSum, color: "#8e8e93" });
 
   const rings = [
     { pct: players.length ? (online / players.length) * 100 : 0, from: "#ff2d55", to: "#ff6b9a", label: "在线玩家" },
@@ -194,7 +197,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <div className="flex items-center gap-2.5 text-[13px]">
               <span className="h-2.5 w-2.5 rounded-full bg-fill ring-1 ring-sep" />
               <span className="flex-1">可用</span>
-              <span className="tnum font-semibold text-label-2">{fmtBytes(Math.max(0, poolSize - used))}</span>
+              <span className="tnum font-semibold text-label-2">{fmtBytes(pool ? pool.free_bytes ?? Math.max(0, poolSize - used) : Math.max(0, poolSize - used))}</span>
             </div>
           </div></div>
           {o.library && (

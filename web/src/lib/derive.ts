@@ -101,7 +101,7 @@ export function storageSegments(vols: Volume[]): Segment[] {
   const sorted = [...vols].sort((a, b) => (a.role === "base" ? -1 : b.role === "base" ? 1 : b.used_bytes - a.used_bytes));
   return sorted.map((v, i) => ({
     key: v.id,
-    label: v.role === "base" ? `母盘 ${v.display_name || v.name}` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
+    label: v.role === "base" ? `母盘 ${v.display_name || v.name}` : v.role === "clone" ? `${v.owner || "未分配"} · 自己写入` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
     bytes: v.used_bytes,
     color: PALETTE[i % PALETTE.length],
   }));
