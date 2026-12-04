@@ -91,13 +91,15 @@
 </tr>
 <tr>
 <td><img src="docs/images/merge.webp" alt="合并"><br><sub><b>合并</b>：下次会并入哪些游戏、定时合并、历史记录</sub></td>
-<td><img src="docs/images/performance.webp" alt="性能"><br><sub><b>性能</b>：系统、网络、缓存和每块盘的实时读写</sub></td>
+<td><img src="docs/images/performance.webp" alt="性能"><br><sub><b>性能</b>：实时缓存命中格子、系统、网络和每块盘的读写</sub></td>
 </tr>
 <tr>
 <td><img src="docs/images/overview-light.webp" alt="浅色模式"><br><sub>支持浅色 / 深色，跟随系统</sub></td>
 <td align="center"><img src="docs/images/mobile-overview.webp" alt="手机" width="46%"><br><sub>手机上也能看</sub></td>
 </tr>
 </table>
+
+<sub>截图来自真实 NAS，玩家名、IP、电脑名和硬盘序列号已换成示例值；向导三张图模拟的是刚安装时的状态。</sub>
 
 <sub>截图使用真实运行数据，玩家名和 IP 已替换。</sub>
 
