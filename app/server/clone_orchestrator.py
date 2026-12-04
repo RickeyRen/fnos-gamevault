@@ -212,9 +212,9 @@ class CloneOrchestrator:
                 "mdadm --create /dev/md/gamevault --level=0 --raid-devices=<N> <HDD1> <HDD2> ...",
                 "# 2. NVMe 作为 bcache 缓存（writeback）",
                 "make-bcache -B /dev/md/gamevault -C <NVMe> --writeback --discard",
-                "# 3. 精简池（chunk 64K，支持 Windows TRIM 回收空间）",
+                "# 3. 精简池（chunk 64K，支持 Windows TRIM 回收空间；-Z y 新块清零，不能关，否则玩家盘会读到已删盘的旧数据）",
                 "pvcreate /dev/bcache0 && vgcreate vg_game /dev/bcache0",
-                "lvcreate -l 95%FREE -T vg_game/thin_games --chunksize 64K",
+                "lvcreate -l 95%FREE -T vg_game/thin_games --chunksize 64K -Z y",
                 "# 4. 回到 GameVault：「卷管理」里新建母盘、给每位玩家建克隆盘；「系统」页一键应用推荐的缓存参数",
             ],
             "notes": [

@@ -10,7 +10,7 @@ import os
 import shutil
 from typing import Any, Dict, List
 
-from storage_engine import _read_text, run_cmd
+from storage_engine import GV_LVM_TAG, _read_text, run_cmd
 
 TOOLS = {
     "lvs": "LVM（lvm2）", "lvextend": "LVM（lvm2）", "lvremove": "LVM（lvm2）",
@@ -88,6 +88,33 @@ def activate_storage() -> List[str]:
                 # -K：克隆盘是快照，默认带「跳过激活」标记，不加 -K 开机后不会出现
                 r, _, e = run_cmd(["vgchange", "-ay", "-K", vg], timeout=120)
                 notes.append(f"已激活卷组 {vg}" if r == 0 else f"激活卷组 {vg} 失败：{e.strip()}")
+        notes += ensure_thin_pool_zeroing()
+    return notes
+
+
+def ensure_thin_pool_zeroing() -> List[str]:
+    """游戏盘所在的精简池必须开「新块清零」（lvcreate 默认开，-Zn 建的池是关的）。
+
+    关着时，池按 chunk（64K）分配新块但不清零，而 Windows 按 4K 写：一个 chunk 里没写到的部分
+    是之前被删掉的卷（比如合并时重建掉的旧克隆盘、别的玩家的盘）留下的旧数据。旧盘和新盘出自同一块
+    母盘、文件布局相同，Windows 会把这些旧目录索引 / 文件记录当成真的读进来，表现为
+    「磁盘写入错误」、目录里冒出旧文件夹、chkdsk 报索引项的文件引用不一致；也会让一个玩家读到
+    另一个玩家删掉的数据。lvchange -Z y 可在线修改，只影响之后的新分配。
+    """
+    notes: List[str] = []
+    if not _which("lvs"):
+        return notes
+    rc, out, _ = run_cmd(["lvs", "--noheadings", "--separator", "|", "-o", "vg_name,pool_lv,lv_tags"], timeout=30)
+    if rc != 0:
+        return notes
+    pools = sorted({f"{p[0].strip()}/{p[1].strip()}" for p in (l.split("|") for l in out.splitlines())
+                    if len(p) == 3 and p[1].strip() and GV_LVM_TAG in p[2].split(",")})
+    for pool in pools:
+        rc, z, _ = run_cmd(["lvs", "--noheadings", "-o", "zero", pool], timeout=15)
+        if rc == 0 and z.strip() != "zero":
+            r, _, e = run_cmd(["lvchange", "-Z", "y", pool], timeout=60)
+            notes.append(f"已为精简池 {pool} 打开新块清零（防止旧盘数据混进玩家盘）" if r == 0
+                         else f"精简池 {pool} 打开新块清零失败：{e.strip()}")
     return notes
 
 
