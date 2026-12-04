@@ -162,7 +162,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                             {x.iface}
                             {x.speed_mbps ? ` · ${x.speed_mbps >= 1000 ? x.speed_mbps / 1000 + "G" : x.speed_mbps + "M"}` : ""}
                           </span>
-                          {u.length > 0 && <span className="block text-[11.5px] text-label-2">正在被 {[...new Set(u)].join("、")} 的电脑使用{u.length === 1 ? "（如果是直连网线，别的电脑连不上）" : ""}</span>}
+                          {u.length > 0 && <span className="block text-[11.5px] text-label-2">正在被 {[...new Set(u)].join("、")} 的电脑使用</span>}
                         </span>
                         {x.ip === here && <Badge t="blue">你现在用的地址</Badge>}
                         {p === x.ip && <Check size={16} className="text-accent" />}
@@ -171,7 +171,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                   })}
                 </div>
               </Field>
-              <div className="text-[12px] text-label-2">选那台电脑能访问到的地址：一般和它在同一个网段（比如电脑是 192.168.0.x，就选 192.168.0.x 的那个）。不确定就在那台电脑上打开命令行输入 ping 加这个地址，能通就行。</div>
+              <div className="text-[12px] text-label-2">选那台电脑能访问到的地址就行。脚本运行时会自动改用和那台电脑同一网段的 NAS 地址（直连，不经过路由器和代理），没有同网段的才用这里选的。</div>
 
               <div className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3.5">
                 <Download size={20} className="text-accent" />

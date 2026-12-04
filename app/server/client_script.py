@@ -47,6 +47,42 @@ if ($CleanFnos) {
     }
 }
 
+# 选 NAS 地址：优先用和这台电脑在同一网段、能直接连通的那个。
+# 跨网段要经过路由器，路由器 / 旁路网关上如果开着代理（Surge、Clash 等），iSCSI 会被代理接管转发：
+# 登录经常超时（连上要等几分钟），连上后速度也受限。
+function Ip2N([string]$ip) { $b = ([Net.IPAddress]::Parse($ip)).GetAddressBytes(); [uint64]$b[0] * 16777216 + [uint64]$b[1] * 65536 + [uint64]$b[2] * 256 + [uint64]$b[3] }
+function SameNet([string]$a, [string]$b, [int]$len) {
+    if ($len -le 0 -or $len -gt 32) { return $false }
+    $blk = [uint64][math]::Pow(2, 32 - $len)
+    return [math]::Floor((Ip2N $a) / $blk) -eq [math]::Floor((Ip2N $b) / $blk)
+}
+function CanReach([string]$ip) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { return ($c.ConnectAsync($ip, 3260).Wait(2000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+}
+$localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" })
+$best = $null
+foreach ($n in (@($Portal) + @($NasIps | Where-Object { $_ -ne $Portal }))) {
+    foreach ($l in $localIps) {
+        if ((SameNet $n $l.IPAddress $l.PrefixLength) -and (CanReach $n)) { $best = $n; break }
+    }
+    if ($best) { break }
+}
+if ($best -and $best -ne $Portal) {
+    Say "改用和这台电脑同一网段的 NAS 地址 $best（直连，不经过路由器 / 代理）"
+    if ($PairUrl) { $PairUrl = $PairUrl.Replace("//${Portal}:", "//${best}:") }
+    $Portal = $best
+} elseif (-not $best) {
+    Warn "这台电脑和 NAS 不在同一网段，iSCSI 要经过路由器；如果路由器 / 网关开着代理，连接可能很慢。最好让电脑和 NAS 在同一网段"
+}
+# 以前留下的、现在连不上的 NAS 地址（比如别的电脑的直连口）：从发现列表里去掉，免得每次刷新都要等它超时
+foreach ($tp in @(Get-IscsiTargetPortal -ErrorAction SilentlyContinue)) {
+    $a0 = $tp.TargetPortalAddress
+    if ($a0 -ne $Portal -and $NasIps -contains $a0 -and -not (CanReach $a0)) {
+        Remove-IscsiTargetPortal -TargetPortalAddress $a0 -TargetPortalPortNumber $tp.TargetPortalPortNumber -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+
 if ($PairToken) {
     $ini = (Get-InitiatorPort -ErrorAction SilentlyContinue | Where-Object ConnectionType -eq "iSCSI" | Select-Object -First 1).NodeAddress
     if (-not $ini) { $ini = (Get-CimInstance -Namespace root\wmi -ClassName MSiSCSIInitiator_MethodClass -ErrorAction SilentlyContinue).iSCSINodeName }
@@ -75,6 +111,27 @@ if (-not (Get-IscsiTargetPortal -ErrorAction SilentlyContinue | Where-Object Tar
 Update-IscsiTarget -ErrorAction SilentlyContinue | Out-Null
 $t = Get-IscsiTarget | Where-Object NodeAddress -eq $Iqn
 if (-not $t) { Write-Host "在 $Portal 上找不到 $Iqn。确认 NAS 上这块盘已导出，并且绑定的是这台电脑" -ForegroundColor Red; exit 1 }
+# 已经连着、但走的不是上面选的地址（比如以前经过代理连的）：换成直连
+$old = @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $Iqn)
+$oldAddr = @($old | Get-IscsiConnection -ErrorAction SilentlyContinue | ForEach-Object TargetAddress)
+if ($t.IsConnected -and $best -and $oldAddr.Count -gt 0 -and $oldAddr -notcontains $Portal) {
+    $steamRunning = Get-Process steam -ErrorAction SilentlyContinue
+    if ($steamRunning) {
+        Warn "这块盘现在经过 $($oldAddr[0]) 连接（要过路由器 / 代理），可以改成直连 $Portal 更快更稳。"
+        Warn "要换的话：先完全退出 Steam 和游戏，再运行一次本脚本。这次先保持现状"
+    } else {
+        Say "把连接从 $($oldAddr[0]) 换成直连 $Portal（会断开几秒）"
+        $od = $old | Get-Disk -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($od) {
+            foreach ($p in (Get-Partition -DiskNumber $od.Number -ErrorAction SilentlyContinue | Where-Object DriveLetter)) { Write-VolumeCache -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue }
+            Set-Disk -Number $od.Number -IsOffline $true -ErrorAction SilentlyContinue
+        }
+        foreach ($x in $old) { Unregister-IscsiSession -SessionIdentifier $x.SessionIdentifier -ErrorAction SilentlyContinue }
+        Disconnect-IscsiTarget -NodeAddress $Iqn -Confirm:$false -ErrorAction SilentlyContinue
+        Start-Sleep 2
+        $t = Get-IscsiTarget | Where-Object NodeAddress -eq $Iqn
+    }
+}
 if (-not $t.IsConnected) {
     $a = @{ NodeAddress = $Iqn; TargetPortalAddress = $Portal; IsPersistent = $true }
     if ($ChapUser) { $a.AuthenticationType = "ONEWAYCHAP"; $a.ChapUsername = $ChapUser; $a.ChapSecret = $ChapPass }
