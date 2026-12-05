@@ -17,7 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ComponentType } from "react";
-import { useData, useTheme, type ThemeMode } from "./lib/store";
+import { useData, useProMode, useTheme, type ThemeMode } from "./lib/store";
 import { computeAlerts } from "./lib/derive";
 import { LiveDot, Segmented, spring } from "./ui/core";
 import { cn } from "./lib/format";
@@ -41,6 +41,8 @@ interface NavItem {
   icon: LucideIcon;
   color: string; // 苹果系统色图标底
   page: ComponentType<{ go: (p: PageKey) => void }>;
+  /** 只在专业模式下出现在侧栏（页面本身仍可通过链接打开） */
+  pro?: boolean;
 }
 
 const NAV: NavItem[] = [
@@ -50,9 +52,9 @@ const NAV: NavItem[] = [
   { key: "base", label: "合并", icon: HardDrive, color: "#ff9f0a", page: BasePage },
   { key: "library", label: "游戏库", icon: LibIcon, color: "#ff375f", page: LibraryPage },
   { key: "connect", label: "连接", icon: Cable, color: "#30d158", page: ConnectPage },
-  { key: "performance", label: "性能", icon: Gauge, color: "#64d2ff", page: PerformancePage },
-  { key: "disks", label: "硬盘", icon: Activity, color: "#bf5af2", page: DisksPage },
-  { key: "logs", label: "日志", icon: ScrollText, color: "#8e8e93", page: LogsPage },
+  { pro: true, key: "performance", label: "性能", icon: Gauge, color: "#64d2ff", page: PerformancePage },
+  { pro: true, key: "disks", label: "硬盘", icon: Activity, color: "#bf5af2", page: DisksPage },
+  { pro: true, key: "logs", label: "日志", icon: ScrollText, color: "#8e8e93", page: LogsPage },
   { key: "system", label: "系统", icon: Settings2, color: "#636366", page: SystemPage },
 ];
 
@@ -77,6 +79,7 @@ function useHashRoute(): [PageKey, (p: PageKey) => void] {
 export default function App() {
   const [page, go] = useHashRoute();
   const [mode, setMode] = useTheme();
+  const [pro, setPro] = useProMode();
   const { overview, live, connected, error } = useData();
   const [drawer, setDrawer] = useState(false);
   const alerts = computeAlerts(overview, live);
@@ -105,7 +108,7 @@ export default function App() {
           <div className="text-[11px] text-label-2">v{overview?.app.version ?? "—"}</div>
         </div>
       </div>
-      {NAV.map((n) => {
+      {NAV.filter((n) => pro || !n.pro || n.key === page).map((n) => {
         const on = n.key === page;
         const Icon = n.icon;
         return (
@@ -139,6 +142,13 @@ export default function App() {
           <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
           {connected ? "实时数据已连接" : error ? "后端不可达" : "正在连接…"}
         </div>
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-[12px] px-1 text-[12.5px]" title="打开后显示性能、硬盘、日志页和 IOPS、缓存等专业数据">
+          <span>
+            <span className="font-medium">专业模式</span>
+            <span className="block text-[11px] text-label-2">{pro ? "显示全部技术细节" : "只显示日常要用的"}</span>
+          </span>
+          <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" checked={pro} onChange={(e) => setPro(e.target.checked)} />
+        </label>
         <Segmented<ThemeMode>
           id="theme"
           size="sm"

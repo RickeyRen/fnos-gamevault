@@ -36,7 +36,7 @@ export function computeAlerts(o: Overview | null, m: Metrics | null): Alert[] {
     if (d.health && d.health !== "PASSED" && d.health !== "OK") out.push({ id: `dh-${d.name}`, level: "crit", title: `硬盘 ${d.name} 健康检查未通过`, detail: `${d.model} · ${d.serial}`, to: "disks" });
     if ((d.temp_c ?? 0) >= 55) out.push({ id: `dt-${d.name}`, level: "warn", title: `硬盘 ${d.name} 温度 ${d.temp_c}°C`, to: "disks" });
   }
-  for (const v of o.storage.volumes) for (const w of v.warnings) out.push({ id: `vw-${v.id}-${w}`, level: "info", title: v.display_name || v.name, detail: w, to: "volumes" });
+  for (const v of o.storage.volumes) for (const w of v.warnings) out.push({ id: `vw-${v.id}-${w}`, level: "info", title: friendlyName(v), detail: w, to: "volumes" });
 
   const lib = o.library?.summary;
   if (lib && lib.reclaimable_duplicate_bytes > 20 * 1024 ** 3) out.push({ id: "dup", level: "info", title: `${lib.duplicate_waste_games} 款游戏重复占用空间`, detail: "可移入母盘共享", to: "library" });
@@ -101,14 +101,23 @@ export function storageSegments(vols: Volume[]): Segment[] {
   const sorted = [...vols].sort((a, b) => (a.role === "base" ? -1 : b.role === "base" ? 1 : b.used_bytes - a.used_bytes));
   return sorted.map((v, i) => ({
     key: v.id,
-    label: v.role === "base" ? `母盘 ${v.display_name || v.name}` : v.role === "clone" ? `${v.owner || "未分配"} · 自己写入` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
+    label: v.role === "base" ? `母盘 · 全家共享的游戏` : v.role === "clone" ? `${v.owner || "未分配"} · 自己新装的` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
     bytes: v.used_bytes,
     color: PALETTE[i % PALETTE.length],
   }));
 }
 
 export function roleLabel(r: string) {
-  return ({ base: "母盘", clone: "共享克隆", private: "独享盘", standalone: "独立盘" } as Record<string, string>)[r] ?? r;
+  return ({ base: "母盘", clone: "玩家盘", private: "独享盘", standalone: "独立盘" } as Record<string, string>)[r] ?? r;
+}
+
+/** 给人看的盘名：起过名字就用名字，否则按角色说人话（「Rickey 的游戏盘」），最后才用内部卷名。 */
+export function friendlyName(v: { display_name?: string; name: string; role?: string; owner?: string }) {
+  if (v.display_name && v.display_name !== v.name) return v.display_name; // 老版本把卷名原样存成了显示名
+  if (v.role === "base") return "母盘（全家共享）";
+  if (v.owner && v.role === "clone") return `${v.owner} 的游戏盘`;
+  if (v.owner && v.role === "private") return `${v.owner} 的独享盘`;
+  return v.name;
 }
 
 export const diskTempColor = (t: number | null) => (t == null ? "var(--label-3)" : t >= 55 ? "var(--red)" : t >= 45 ? "var(--orange)" : "var(--green)");

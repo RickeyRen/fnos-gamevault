@@ -92,6 +92,38 @@ export function useData() {
   return v;
 }
 
+/* ---------- 专业模式 ----------
+ * 大部分用户只想「装好、能玩」：默认隐藏 IOPS、缓存细节、性能 / 硬盘 / 日志页等专业信息。
+ * 打开后显示全部（存在本机浏览器里，所有组件通过事件同步）。 */
+const PRO_KEY = "gv-pro";
+const PRO_EVENT = "gv-pro-change";
+
+export function useProMode(): [boolean, (v: boolean) => void] {
+  const read = () => {
+    try {
+      return localStorage.getItem(PRO_KEY) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const [pro, setPro] = useState(read);
+  useEffect(() => {
+    const fn = () => setPro(read());
+    addEventListener(PRO_EVENT, fn);
+    return () => removeEventListener(PRO_EVENT, fn);
+  }, []);
+  const set = (v: boolean) => {
+    try {
+      localStorage.setItem(PRO_KEY, v ? "1" : "0");
+    } catch {
+      /* 隐私模式 */
+    }
+    setPro(v);
+    dispatchEvent(new Event(PRO_EVENT));
+  };
+  return [pro, set];
+}
+
 /* ---------- 深浅色 ---------- */
 export type ThemeMode = "auto" | "light" | "dark";
 

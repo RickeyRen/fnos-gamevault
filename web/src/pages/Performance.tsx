@@ -3,6 +3,7 @@ import { Cpu, Gauge, MemoryStick, Play, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
+import { friendlyName } from "../lib/derive";
 import { api } from "../lib/api";
 import { useData, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { useAction } from "../lib/useAction";
@@ -209,7 +210,7 @@ function Bench() {
             <select className={cn(inputCls, "h-8 text-[12px]")} value={sel?.device_path ?? ""} onChange={(e) => setDev(e.target.value)}>
               {vols.map((v) => (
                 <option key={v.id} value={v.device_path}>
-                  {v.display_name || v.name}
+                  {friendlyName(v)}
                 </option>
               ))}
             </select>

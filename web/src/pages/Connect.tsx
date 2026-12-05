@@ -3,6 +3,7 @@ import { CheckCircle2, Network, Server, SlidersHorizontal, Terminal, XCircle } f
 import { useEffect, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
+import { friendlyName } from "../lib/derive";
 import { api } from "../lib/api";
 import { useData } from "../lib/store";
 import { useToast } from "../ui/overlay";
@@ -126,7 +127,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
               return (
                 <motion.div key={t.iqn} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: i * 0.05 } }} className="rounded-[20px] bg-fill p-4">
                   <div className="flex items-center gap-2">
-                    <span className="flex-1 truncate text-[14px] font-semibold">{vol ? vol.display_name || vol.name : t.iqn.split(":").pop()}</span>
+                    <span className="flex-1 truncate text-[14px] font-semibold">{vol ? friendlyName(vol) : t.iqn.split(":").pop()}</span>
                     {!t.enabled ? <Badge t="red">已停用</Badge> : on ? <Badge t="green"><LiveDot /> 在线</Badge> : <Badge>空闲</Badge>}
                   </div>
                   <div className="mt-1 truncate text-[11.5px] text-label-2">{t.iqn}</div>

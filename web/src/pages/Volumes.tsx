@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
-import { useData } from "../lib/store";
+import { useData, useProMode } from "../lib/store";
 import { useAction } from "../lib/useAction";
-import { roleLabel } from "../lib/derive";
+import { friendlyName, roleLabel } from "../lib/derive";
 import { fmtBytes, fmtPct, cn } from "../lib/format";
 import type { Engine, ExportInfo, SystemInfo, Target, Volume, ZfsPool } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, Empty, Field, LiveDot, Page, Segmented, Skeleton, inputCls, type Tone } from "../ui/core";
@@ -27,6 +27,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
   const [addPlayer, setAddPlayer] = useState(false);
   const [modal, setModal] = useState<null | { kind: "role" | "refresh" | "script" | "base" | "clone" | "access" | "expand" | "delete"; vol?: Volume }>(null);
   const { busy, run } = useAction();
+  const [pro] = useProMode();
 
   const vols = useMemo(() => (o ? o.storage.volumes.filter((v) => eng === "all" || v.engine === eng) : []), [o, eng]);
   if (!o) return <Skeleton className="h-[60vh] rounded-[26px]" />;
@@ -44,10 +45,10 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="游戏盘"
-        sub="母盘、共享克隆和独享盘；在这里设置归属、导出 iSCSI、重置克隆"
+        sub="每位玩家一块游戏盘，都从母盘复制而来：刚建好不占空间，只多占自己新装的游戏"
         right={
           <>
-            {hasZfs && hasLvm && (
+            {pro && hasZfs && hasLvm && (
               <Segmented
                 id="vol-eng"
                 value={eng}
@@ -59,9 +60,11 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                 ]}
               />
             )}
-            <Button variant="ghost" onClick={() => setModal({ kind: "clone" })} title="手动选母盘、起卷名；建好后要自己导出、下载连接脚本">
-              新建克隆（高级）
-            </Button>
+            {pro && (
+              <Button variant="ghost" onClick={() => setModal({ kind: "clone" })} title="手动选母盘、起卷名；建好后要自己导出、下载连接脚本">
+                新建克隆（高级）
+              </Button>
+            )}
             <Button icon={<Plus size={15} />} onClick={() => setModal({ kind: "base" })}>
               新建母盘
             </Button>
@@ -78,12 +81,16 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
       <div className="grid gap-3.5 @pmd:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
         {(eng !== "zfs" ? thinPools : []).map((p) => (
           <Card key={p.name}>
-            <CardTitle sub={`${p.vg}/${p.lv} · chunk ${fmtBytes(p.chunk_size)}`} right={<Badge t="indigo">LVM-thin</Badge>}>
-              精简池
+            <CardTitle sub={pro ? `${p.vg}/${p.lv} · chunk ${fmtBytes(p.chunk_size)}` : "所有游戏盘共用这块空间"} right={pro ? <Badge t="indigo">LVM-thin</Badge> : undefined}>
+              {pro ? "精简池" : "游戏存储空间"}
             </CardTitle>
-            <PoolBar label="数据" pct={p.cap_pct} left={`${fmtBytes(p.alloc_bytes)} / ${fmtBytes(p.size_bytes)}`} />
-            <div className="h-3" />
-            <PoolBar label="元数据" pct={p.metadata_pct} left={fmtPct(p.metadata_pct)} />
+            <PoolBar label={pro ? "数据" : "已用"} pct={p.cap_pct} left={`${fmtBytes(p.alloc_bytes)} / ${fmtBytes(p.size_bytes)}`} />
+            {pro && (
+              <>
+                <div className="h-3" />
+                <PoolBar label="元数据" pct={p.metadata_pct} left={fmtPct(p.metadata_pct)} />
+              </>
+            )}
           </Card>
         ))}
         {(eng !== "lvm-thin" ? zfsPools : []).map((p) => (
@@ -99,7 +106,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
       {/* 卷列表 */}
       <Card pad={false} className="overflow-hidden">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
-          <div className="text-[15px] font-semibold">全部卷 · {sorted.length}</div>
+          <div className="text-[15px] font-semibold">{pro ? "全部卷" : "游戏盘"} · {sorted.length}</div>
         </div>
         {sorted.length === 0 && <Empty title="没有游戏盘">点击右上角「新建母盘」开始</Empty>}
         <div className="flex flex-col">
@@ -119,12 +126,22 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[14.5px] font-semibold">{v.display_name || v.name}</span>
+                      <span className="truncate text-[14.5px] font-semibold">{friendlyName(v)}</span>
                       <Badge t={roleTone[v.role] ?? "gray"}>{roleLabel(v.role)}</Badge>
                     </div>
                     <div className="mt-0.5 truncate text-[12px] text-label-2">
-                      {engineLabel(v.engine)} · {v.name}
-                      {v.origin && ` · 源自 ${v.origin.split("/").pop()}`}
+                      {pro ? (
+                        <>
+                          {engineLabel(v.engine)} · {v.name}
+                          {v.origin && ` · 源自 ${v.origin.split("/").pop()}`}
+                        </>
+                      ) : v.role === "base" ? (
+                        "装全家共享的游戏，玩家盘都从这里复制"
+                      ) : v.role === "clone" ? (
+                        "从母盘复制，母盘里的游戏都能直接玩"
+                      ) : (
+                        "单独的一块盘，不和母盘共享"
+                      )}
                     </div>
                   </div>
                   <div className="min-w-0 text-[13px]">
@@ -133,10 +150,14 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       {t ? (
                         <>
                           <LiveDot on={online} />
-                          {online ? t.active_clients.map((c) => c.client_ip).join("、") : "已导出，未连接"}
+                          {online ? (pro ? t.active_clients.map((c) => c.client_ip).join("、") : "玩家电脑已连上") : pro ? "已导出，未连接" : "等玩家电脑连接"}
                         </>
-                      ) : (
+                      ) : v.role === "base" && !pro ? (
+                        "不直接给玩家用"
+                      ) : pro ? (
                         "未导出 iSCSI"
+                      ) : (
+                        "还没开放给玩家电脑"
                       )}
                       {t && <AccessBadge e={o.iscsi.exports.find((x) => x.iqn === t.iqn)} />}
                     </div>
@@ -151,39 +172,39 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                     <Bar pct={pct} color={pct > 90 ? "var(--red)" : pct > 75 ? "var(--orange)" : "var(--accent)"} />
                   </div>
                   <div className="flex flex-wrap gap-1.5 @pmd:col-start-3 @pmd:row-span-2 @pmd:row-start-1 @pmd:justify-end @[60rem]:col-start-4 @[60rem]:row-span-1">
-                    <IconBtn title="设置角色和归属" onClick={() => setModal({ kind: "role", vol: v })}>
+                    <IconBtn title="改名字 / 归属" onClick={() => setModal({ kind: "role", vol: v })}>
                       <Pencil size={15} />
                     </IconBtn>
                     {v.role === "clone" && (
-                      <IconBtn title="重置到母盘最新状态" onClick={() => setModal({ kind: "refresh", vol: v })}>
+                      <IconBtn title="清空这块盘，恢复成和母盘一样" onClick={() => setModal({ kind: "refresh", vol: v })}>
                         <RotateCcw size={15} />
                       </IconBtn>
                     )}
-                    <IconBtn title="扩容" onClick={() => setModal({ kind: "expand", vol: v })}>
+                    <IconBtn title="扩大容量" onClick={() => setModal({ kind: "expand", vol: v })}>
                       <Maximize2 size={15} />
                     </IconBtn>
                     {t ? (
                       <>
-                        <IconBtn title="绑定玩家电脑 / CHAP" onClick={() => setModal({ kind: "access", vol: v })}>
+                        <IconBtn title="只允许哪台电脑连接" onClick={() => setModal({ kind: "access", vol: v })}>
                           <ShieldCheck size={15} />
                         </IconBtn>
-                        <IconBtn title="下载玩家电脑的一键连接脚本" onClick={() => setModal({ kind: "script", vol: v })}>
+                        <IconBtn title="下载连接脚本（在玩家电脑上双击运行）" onClick={() => setModal({ kind: "script", vol: v })}>
                           <Terminal size={15} />
                         </IconBtn>
                         <IconBtn
-                          title="取消 iSCSI 导出"
+                          title={pro ? "取消 iSCSI 导出" : "停止开放给玩家电脑"}
                           danger
                           loading={busy === `un-${v.id}`}
                           onClick={() => {
-                            if (online && !confirm(`${v.name} 有客户端在线，强制取消导出会让对方掉盘，继续？`)) return;
+                            if (online && !confirm(`${friendlyName(v)} 有玩家电脑正连着，强制取消导出会让对方掉盘，继续？`)) return;
                             run(`un-${v.id}`, () => api.unexportVolume({ iqn: t.iqn, force: online }));
                           }}
                         >
                           <Link2Off size={15} />
                         </IconBtn>
                       </>
-                    ) : (
-                      <IconBtn title="导出为 iSCSI 磁盘" loading={busy === `ex-${v.id}`} onClick={() =>
+                    ) : v.role === "base" && !pro ? null : (
+                      <IconBtn title={pro ? "导出为 iSCSI 磁盘" : "开放给玩家电脑"} loading={busy === `ex-${v.id}`} onClick={() =>
                           run(`ex-${v.id}`, () =>
                             api.exportVolume({ volume_id: v.id }).catch((err: Error) => {
                               // 没绑定电脑：让用户明确选择「不限电脑」，否则局域网里谁都能读写这块盘
@@ -302,7 +323,7 @@ function RoleModal({ vol, bases, onClose }: { vol?: Volume; bases: Volume[]; onC
               <option value="">—</option>
               {bases.map((b) => (
                 <option key={b.id} value={volFull(b)}>
-                  {b.display_name || b.name}
+                  {friendlyName(b)}
                 </option>
               ))}
             </select>
@@ -328,7 +349,7 @@ function RefreshModal({ vol, all, targets, onClose }: { vol?: Volume; all: Volum
       open={!!vol}
       onOpenChange={(v) => !v && onClose()}
       title="重置到母盘"
-      description={vol ? `${vol.display_name || vol.name} 上的所有改动会被丢弃，回到母盘最新状态` : undefined}
+      description={vol ? `${friendlyName(vol)} 上的所有改动会被丢弃，回到母盘最新状态` : undefined}
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
@@ -346,7 +367,7 @@ function RefreshModal({ vol, all, targets, onClose }: { vol?: Volume; all: Volum
       }
     >
       <div className="grid gap-3 text-[13px]">
-        <Row k="母盘" v={base ? base.display_name || base.name : <span className="text-red">找不到对应母盘（先在角色里设置所属母盘）</span>} />
+        <Row k="母盘" v={base ? friendlyName(base) : <span className="text-red">找不到对应母盘（先在角色里设置所属母盘）</span>} />
         <Row k="当前差分占用" v={vol ? fmtBytes(vol.used_bytes) : ""} />
         <Row k="连接状态" v={online ? <span className="text-orange-ink">在线：{t!.active_clients.map((c) => c.client_ip).join("、")}</span> : "无人连接"} />
         {online && (
@@ -537,7 +558,7 @@ function ExpandModal({ vol, exported, onClose }: { vol?: Volume; exported: boole
       open={!!vol}
       onOpenChange={(v) => !v && onClose()}
       title="扩容"
-      description={vol ? `${vol.display_name || vol.name}：现在 ${cur} GB` : undefined}
+      description={vol ? `${friendlyName(vol)}：现在 ${cur} GB` : undefined}
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
@@ -737,7 +758,7 @@ function CreateCloneModal({ open, onClose }: { open: boolean; onClose: () => voi
             <select className={inputCls} value={base?.id} onChange={(e) => setBaseId(e.target.value)}>
               {bases.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.display_name || b.name}（{engineLabel(b.engine)}，已用 {fmtBytes(b.used_bytes)}）
+                  {friendlyName(b)}（{engineLabel(b.engine)}，已用 {fmtBytes(b.used_bytes)}）
                 </option>
               ))}
             </select>

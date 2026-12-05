@@ -3,7 +3,7 @@ import { AlertOctagon, AlertTriangle, ChevronRight, Info, Sparkles, UserPlus, Us
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { useData, useRangeHistory, timeLabel, type Range } from "../lib/store";
+import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { computeAlerts, computePlayers, gameIo, storageSegments, type Level } from "../lib/derive";
 import { setupState } from "../lib/setup";
 import { bytesParts, fmtBytes, fmtRate, rateParts, cn } from "../lib/format";
@@ -16,6 +16,7 @@ const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#
 
 export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, live, history } = useData();
+  const [pro] = useProMode();
   const cacheSrc = cacheSource(o, live);
   const [range, setRange] = useState<Range>("live");
   const [add, setAdd] = useState<{ vol?: string } | null>(null);
@@ -61,7 +62,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="总览"
-        sub={`${o.storage.primary_engine === "zfs" ? "ZFS" : "LVM-thin + bcache"} · ${vols.length} 块游戏盘 · ${players.length} 位玩家`}
+        sub={`${pro ? (o.storage.primary_engine === "zfs" ? "ZFS · " : "LVM-thin + bcache · ") : ""}${players.length} 位玩家 · ${online} 人在线`}
         right={
           <>
             <Segmented<Range>
@@ -129,14 +130,14 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <div className="flex flex-col gap-3.5">
               <RingStat color="#ff2d55" label="在线玩家" value={`${online}/${players.length}`} />
               <RingStat color="#30d158" label="缓存命中" value={`${(rings[1].pct || 0).toFixed(0)}%`} />
-              <RingStat color="#0a84ff" label={thin ? "精简池已用" : "池已用"} value={`${(pool?.cap_pct ?? 0).toFixed(1)}%`} />
+              <RingStat color="#0a84ff" label="存储已用" value={`${(pool?.cap_pct ?? 0).toFixed(1)}%`} />
             </div>
           </div>
         </Card>
       </div>
 
-      {/* 第二行：四个指标 */}
-      <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
+      {/* 第二行：四个指标（专业模式；日常要看的在线人数、可用空间上面和下面都有） */}
+      {pro && <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
         <Tile label="在线玩家" accent="#ff375f">
           <Stat value={online} unit={`/ ${players.length} 人`} />
         </Tile>
@@ -149,10 +150,10 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
         <Tile label="池可用空间" accent="#0a84ff">
           <BytesStat b={pool?.free_bytes ?? 0} />
         </Tile>
-      </div>
+      </div>}
 
       {/* 缓存命中：此刻（完整的时间热力格在「性能」页） */}
-      {cacheSrc && (
+      {pro && cacheSrc && (
         <Card>
           <CardTitle
             sub={cacheSrc === "bcache" ? "bcache · NVMe 缓存 · 每格一批真实 IO" : "ZFS ARC + L2ARC · 每格一批真实 IO"}
@@ -172,7 +173,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">
         <Card>
           <CardTitle
-            sub={pool ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : undefined}
+            sub={pool ? (pro ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : `总容量 ${fmtBytes(poolSize)}，母盘的游戏只存一份，全家共用`) : undefined}
             right={
               <Button size="sm" variant="ghost" onClick={() => go("volumes")}>
                 管理 <ChevronRight size={14} />
