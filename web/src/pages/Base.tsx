@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
-import { useData } from "../lib/store";
+import { useData, useProMode } from "../lib/store";
 import { useToast } from "../ui/overlay";
 import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
@@ -18,6 +18,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const [info, setInfo] = useState<MergeInfo | null>(null);
   const [starting, setStarting] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [confirmRun, setConfirmRun] = useState(false);
 
   const [loadErr, setLoadErr] = useState("");
   const load = useCallback(
@@ -53,9 +54,10 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const run = async (force = false) => {
     setStarting(true);
     try {
+      setConfirmRun(false);
       const r = await api.mergeRun(force);
       if (!r.ok) throw new Error(r.error);
-      toast("合并已开始");
+      toast("合并已开始，完成前大家先别玩游戏");
       load();
     } catch (e) {
       toast((e as Error).message, true);
@@ -92,7 +94,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
         title="合并"
         sub="玩家各自装的游戏（Steam 和其他平台），每天自动并入母盘；第二天所有人都能直接玩，只占一份空间"
         right={
-          <Button variant="primary" icon={<GitMerge size={15} />} loading={starting || running} disabled={running || blocked || !clones.length} onClick={() => run()}>
+          <Button variant="primary" icon={<GitMerge size={15} />} loading={starting || running} disabled={running || blocked || !clones.length} onClick={() => setConfirmRun(true)}>
             {running ? "合并中…" : "立即合并"}
           </Button>
         }
@@ -120,8 +122,11 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
             <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-5 py-4 text-[13px]">
               <ShieldAlert size={18} className="mt-0.5 shrink-0 text-orange" />
               <div>
-                <b>现在不能合并：</b>
-                {info.online.join("、")} 还连着。合并要暂时断开所有游戏盘，请先退出 Steam 并在「iSCSI 发起程序」里断开；定时合并会自动等大家离线。
+                <b>现在不能合并：{info.online.map((x) => x.split("（")[0]).join("、")} 的电脑还连着游戏盘。</b>
+                <div className="mt-1 text-label-2">
+                  合并时要暂时收回所有人的游戏盘，所以得等大家都关机或断开。最省事的办法：保持「每天自动合并」打开，夜里大家关机后会自动完成。
+                  急着现在合并：请对方退出游戏和 Steam，然后关机。
+                </div>
               </div>
             </motion.div>
           )}
@@ -163,20 +168,64 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
           </Card>
         </>
       )}
+      <Modal
+        open={confirmRun}
+        onOpenChange={setConfirmRun}
+        title="现在合并？"
+        width={500}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmRun(false)}>
+              取消
+            </Button>
+            <Button variant="primary" icon={<GitMerge size={15} />} loading={starting} onClick={() => run()}>
+              开始合并
+            </Button>
+          </>
+        }
+      >
+        <MergeConfirm info={info} />
+      </Modal>
+
     </Page>
+  );
+}
+
+/* ---------- 立即合并前的说明：会发生什么、要多久、有什么风险 ---------- */
+function MergeConfirm({ info }: { info: MergeInfo }) {
+  const total = info.preview.reduce((s, g) => s + g.size_bytes, 0);
+  // 按约 200 MB/s 估算复制时间，加上挂载、重建玩家盘的固定开销
+  const mins = Math.max(2, Math.round(total / (200 * 1024 ** 2) / 60) + 2);
+  return (
+    <div className="grid gap-2.5 text-[13px] leading-relaxed">
+      {info.preview.length ? (
+        <p>
+          要把 <b>{info.preview.length} 款</b>游戏（约 {fmtBytes(total)}）收进母盘，预计 <b>{mins} 分钟</b>左右。
+        </p>
+      ) : (
+        <p>扫描没发现新游戏：这次合并只会把每个人的游戏盘重置成和母盘一样，通常不需要。</p>
+      )}
+      <ul className="grid gap-1.5 rounded-[14px] bg-fill px-4 py-3">
+        <li>· 合并期间所有人的游戏盘会暂时收回，<b>这段时间不能玩游戏</b>，完成后自动恢复。</li>
+        <li>· 每个人自己装好的游戏会收进母盘，不会丢。</li>
+        <li className="text-orange-ink">· <b>还没下载完的游戏会丢失</b>，合并后要在 Steam 里重新下载。</li>
+        <li>· 合并前会自动给母盘留还原点，出问题可以在本页「母盘安全」里退回。</li>
+      </ul>
+    </div>
   );
 }
 
 /* ---------- 流程示意：克隆 → 母盘 → 克隆 ---------- */
 function FlowCard({ base, clones, running, progress }: { base: string; clones: { name: string; owner: string }[]; running: boolean; progress: number }) {
+  const [pro] = useProMode();
   const colors = ["#0a84ff", "#ff375f", "#30d158", "#bf5af2"];
   return (
     <Card>
-      <CardTitle sub="并入新游戏 → 快照母盘 → 重建每个人的克隆">合并流程</CardTitle>
+      <CardTitle sub="① 把每个人新装的游戏收进母盘　② 每个人的游戏盘换成新母盘">合并流程</CardTitle>
       <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 py-4">
         <div className="flex flex-col gap-2">
           {clones.map((c, i) => (
-            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="自己下载" />
+            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="自己装了新游戏" />
           ))}
         </div>
         <Flow on={running && progress < 0.86} />
@@ -185,12 +234,12 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
             <HardDrive size={20} />
           </div>
           <div className="text-[13.5px] font-semibold">母盘</div>
-          <div className="max-w-full truncate text-[11px] text-label-2">{base}</div>
+          <div className="max-w-full truncate text-[11px] text-label-2">{pro ? base : "全家共享"}</div>
         </motion.div>
         <Flow on={running && progress >= 0.86} />
         <div className="flex flex-col gap-2">
           {clones.map((c, i) => (
-            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="拥有全部游戏" />
+            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="能玩全家所有游戏" />
           ))}
         </div>
       </div>
