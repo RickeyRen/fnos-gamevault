@@ -58,6 +58,197 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
     { pct: pool?.cap_pct ?? 0, from: "#0a84ff", to: "#5ac8fa", label: "池已用" },
   ];
 
+  const firstRow = (
+    <>
+        {/* 第一行：吞吐图 + 三环 */}
+        <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
+          <Card>
+            <div className="mb-1 flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-label-2">
+                  <LiveDot on={totalRate > 0.5} /> {pro ? "游戏盘吞吐" : "游戏盘读写速度"}
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <Stat value={Number(rateN)} decimals={rateU === "GB/s" ? 2 : rateN.includes(".") ? 1 : 0} size={40} />
+                  <span className="text-[17px] font-semibold text-label-2">{rateU}</span>
+                </div>
+              </div>
+              <div className="flex gap-5 text-[12px]">
+                <Legend color="#0a84ff" label="读取" value={fmtRate(io.read_mbs)} />
+                <Legend color="#bf5af2" label="写入" value={fmtRate(io.write_mbs)} />
+                <Legend color="var(--label-3)" label={pro ? "峰值" : "最高"} value={fmtRate(peak)} />
+              </div>
+            </div>
+            {hist.length > 1 ? (
+              <AreaChart series={series} labels={labels} height={210} yFormatter={(v) => (v >= 1000 ? `${(v / 1024).toFixed(1)}G` : `${Math.round(v)}M`)} />
+            ) : (
+              <Skeleton className="h-[210px]" />
+            )}
+          </Card>
+  
+          <Card className="flex flex-col">
+            <CardTitle sub="过去 1 小时">今日状态</CardTitle>
+            <div className="flex flex-1 items-center gap-5">
+              <ActivityRings rings={rings} size={150} stroke={15} />
+              <div className="flex flex-col gap-3.5">
+                <RingStat color="#ff2d55" label="在线玩家" value={`${online}/${players.length}`} />
+                <RingStat color="#30d158" label={pro ? "缓存命中" : "加速命中"} value={`${(rings[1].pct || 0).toFixed(0)}%`} />
+                <RingStat color="#0a84ff" label="存储已用" value={`${(pool?.cap_pct ?? 0).toFixed(1)}%`} />
+              </div>
+            </div>
+          </Card>
+        </div>
+  
+    </>
+  );
+  const storageRow = (
+    <>
+        {/* 第三行：存储构成 + 告警 */}
+        <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">
+          <Card>
+            <CardTitle
+              sub={pool ? (pro ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : `总容量 ${fmtBytes(poolSize)}，母盘的游戏只存一份，全家共用`) : undefined}
+              right={
+                <Button size="sm" variant="ghost" onClick={() => go("volumes")}>
+                  管理 <ChevronRight size={14} />
+                </Button>
+              }
+            >
+              游戏存储
+            </CardTitle>
+            <div className="mb-1 flex items-baseline gap-1.5">
+              <span className="text-[26px] font-bold tracking-[-0.03em]">{fmtBytes(used)}</span>
+              <span className="text-[13px] text-label-2">已用，共 {fmtBytes(poolSize)}</span>
+            </div>
+            <StackBar segments={segs} total={poolSize} height={26} />
+            <div className="@container mt-4"><div className="grid gap-x-6 gap-y-2.5 @psm:grid-cols-2">
+              {segs.map((s) => (
+                <div key={s.key} className="flex items-center gap-2.5 text-[13px]">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
+                  <span className="flex-1 truncate">{s.label}</span>
+                  <span className="tnum font-semibold text-label-2">{fmtBytes(s.bytes)}</span>
+                </div>
+              ))}
+              <div className="flex items-center gap-2.5 text-[13px]">
+                <span className="h-2.5 w-2.5 rounded-full bg-fill ring-1 ring-sep" />
+                <span className="flex-1">可用</span>
+                <span className="tnum font-semibold text-label-2">{fmtBytes(pool ? pool.free_bytes ?? Math.max(0, poolSize - used) : Math.max(0, poolSize - used))}</span>
+              </div>
+            </div></div>
+            {o.library && (
+              <div className="mt-4 flex items-center gap-3 rounded-[16px] bg-[color-mix(in_srgb,var(--green)_10%,transparent)] px-4 py-3">
+                <Sparkles size={18} className="text-green" />
+                <div className="flex-1 text-[13px]">
+                  母盘共享已节省 <b className="text-green-ink">{fmtBytes(o.library.summary.shared_saved_bytes)}</b>
+                  {o.library.summary.reclaimable_duplicate_bytes > 0 && (
+                    <>
+                      ，还有 <b className="text-orange-ink">{fmtBytes(o.library.summary.reclaimable_duplicate_bytes)}</b> 重复可回收
+                    </>
+                  )}
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => go("library")}>
+                  看详情
+                </Button>
+              </div>
+            )}
+          </Card>
+  
+          <Card>
+            <CardTitle right={<Badge t={alerts.some((a) => a.level === "crit") ? "red" : alerts.length ? "orange" : "green"}>{alerts.length ? `${alerts.length} 条` : "一切正常"}</Badge>}>提醒</CardTitle>
+            <div className="scroll -mx-1 flex max-h-[330px] flex-col gap-2 px-1">
+              {alerts.length === 0 && <div className="py-10 text-center text-[13px] text-label-2">没有需要处理的事项</div>}
+              {alerts.map((a, i) => (
+                <motion.button
+                  key={a.id}
+                  initial={{ opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0, transition: { delay: 0.2 + i * 0.04 } }}
+                  whileHover={{ x: 2 }}
+                  onClick={() => a.to && go(a.to as PageKey)}
+                  className={cn("flex items-start gap-3 rounded-[14px] px-3 py-2.5 text-left", levelBg[a.level])}
+                >
+                  <LevelIcon level={a.level} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold">{a.title}</div>
+                    {a.detail && <div className="mt-0.5 truncate text-[12px] text-label-2">{a.detail}</div>}
+                  </div>
+                  {a.to && <ChevronRight size={15} className="mt-0.5 text-label-3" />}
+                </motion.button>
+              ))}
+            </div>
+          </Card>
+        </div>
+  
+    </>
+  );
+  const playersRow = (
+    <>
+        {/* 第四行：玩家 */}
+        <motion.div variants={rise} className="flex items-center gap-2 px-1 pt-2">
+          <Users size={17} className="text-label-2" />
+          <span className="flex-1 text-[17px] font-bold tracking-[-0.02em]">玩家</span>
+          <Button size="sm" icon={<UserPlus size={14} />} onClick={() => setAdd({})}>
+            添加玩家
+          </Button>
+        </motion.div>
+        <AddPlayerModal open={!!add} volumeId={add?.vol} onClose={() => setAdd(null)} />
+        <div className="grid gap-3.5 @psm:grid-cols-2 @[60rem]:grid-cols-3">
+          {players.length === 0 && (
+            <Card className="@psm:col-span-2 @[60rem]:col-span-3">
+              <div className="grid justify-items-center gap-3 py-6 text-center text-[13px] text-label-2">
+                还没有玩家。每台电脑一块自己的游戏盘，母盘里的游戏一开始就都有。
+                <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAdd({})}>
+                  添加第一位玩家
+                </Button>
+              </div>
+            </Card>
+          )}
+          {players.map((p, i) => {
+            const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
+            const spark = history.map((m) => p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0));
+            const usedB = p.volumes.reduce((s, v) => s + v.used_bytes, 0);
+            const sizeB = p.volumes.reduce((s, v) => s + v.logical_size_bytes, 0);
+            // 建好盘但还没在电脑上运行过连接脚本
+            const pending = p.volumes.find((v) => v.role === "clone" && !o.iscsi.exports.some((e) => e.volume_id === v.id && e.initiators.length > 0));
+            return (
+              <Card key={p.name} hover>
+                <div className="flex items-center gap-3">
+                  <div className="grid h-11 w-11 place-items-center rounded-full text-[17px] font-bold text-white" style={{ background: `linear-gradient(145deg, ${color}, color-mix(in srgb, ${color} 60%, black))` }}>
+                    {p.name.slice(0, 1).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-semibold">{p.name}</div>
+                    <div className="text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "还没在 TA 的电脑上运行连接脚本" : "离线"}</div>
+                  </div>
+                  {p.online ? (
+                    <Badge t="green">
+                      <LiveDot /> 在线
+                    </Badge>
+                  ) : pending ? (
+                    <Button size="sm" variant="primary" onClick={() => setAdd({ vol: pending.id })}>
+                      继续连接
+                    </Button>
+                  ) : (
+                    <Badge>离线</Badge>
+                  )}
+                </div>
+                <div className="mt-4 flex items-end justify-between gap-3">
+                  <div>
+                    <div className="text-[11.5px] text-label-2">当前速率</div>
+                    <div className="text-[22px] font-bold tracking-[-0.02em] whitespace-nowrap tnum">{fmtRate(p.rateMbs)}</div>
+                  </div>
+                  <div className="min-w-0 max-w-[55%] flex-1">
+                    <MiniBars values={spark} color={color} height={44} bars={24} />
+                  </div>
+                </div>
+                <div className="mt-3 border-t border-sep pt-3 text-[12px] text-label-2">
+                  {p.volumes.length} 块盘 · 已用 {fmtBytes(usedB)} / {fmtBytes(sizeB)}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+    </>
+  );
   return (
     <Page>
       <PageHeader
@@ -97,45 +288,8 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
         </Card>
       )}
 
-      {/* 第一行：吞吐图 + 三环 */}
-      <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
-        <Card>
-          <div className="mb-1 flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-[13px] font-semibold text-label-2">
-                <LiveDot on={totalRate > 0.5} /> {pro ? "游戏盘吞吐" : "游戏盘读写速度"}
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <Stat value={Number(rateN)} decimals={rateU === "GB/s" ? 2 : rateN.includes(".") ? 1 : 0} size={40} />
-                <span className="text-[17px] font-semibold text-label-2">{rateU}</span>
-              </div>
-            </div>
-            <div className="flex gap-5 text-[12px]">
-              <Legend color="#0a84ff" label="读取" value={fmtRate(io.read_mbs)} />
-              <Legend color="#bf5af2" label="写入" value={fmtRate(io.write_mbs)} />
-              <Legend color="var(--label-3)" label={pro ? "峰值" : "最高"} value={fmtRate(peak)} />
-            </div>
-          </div>
-          {hist.length > 1 ? (
-            <AreaChart series={series} labels={labels} height={210} yFormatter={(v) => (v >= 1000 ? `${(v / 1024).toFixed(1)}G` : `${Math.round(v)}M`)} />
-          ) : (
-            <Skeleton className="h-[210px]" />
-          )}
-        </Card>
-
-        <Card className="flex flex-col">
-          <CardTitle sub="过去 1 小时">今日状态</CardTitle>
-          <div className="flex flex-1 items-center gap-5">
-            <ActivityRings rings={rings} size={150} stroke={15} />
-            <div className="flex flex-col gap-3.5">
-              <RingStat color="#ff2d55" label="在线玩家" value={`${online}/${players.length}`} />
-              <RingStat color="#30d158" label={pro ? "缓存命中" : "加速命中"} value={`${(rings[1].pct || 0).toFixed(0)}%`} />
-              <RingStat color="#0a84ff" label="存储已用" value={`${(pool?.cap_pct ?? 0).toFixed(1)}%`} />
-            </div>
-          </div>
-        </Card>
-      </div>
-
+      {/* 专业模式：先看实时数据；简单模式：先看人和提醒，图表放最后（手机上第一屏就能看到谁在线、有没有问题） */}
+      {pro ? firstRow : playersRow}
       {/* 第二行：四个指标（专业模式；日常要看的在线人数、可用空间上面和下面都有） */}
       {pro && <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
         <Tile label="在线玩家" accent="#ff375f">
@@ -169,146 +323,8 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
         </Card>
       )}
 
-      {/* 第三行：存储构成 + 告警 */}
-      <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">
-        <Card>
-          <CardTitle
-            sub={pool ? (pro ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : `总容量 ${fmtBytes(poolSize)}，母盘的游戏只存一份，全家共用`) : undefined}
-            right={
-              <Button size="sm" variant="ghost" onClick={() => go("volumes")}>
-                管理 <ChevronRight size={14} />
-              </Button>
-            }
-          >
-            游戏存储
-          </CardTitle>
-          <div className="mb-1 flex items-baseline gap-1.5">
-            <span className="text-[26px] font-bold tracking-[-0.03em]">{fmtBytes(used)}</span>
-            <span className="text-[13px] text-label-2">已用，共 {fmtBytes(poolSize)}</span>
-          </div>
-          <StackBar segments={segs} total={poolSize} height={26} />
-          <div className="@container mt-4"><div className="grid gap-x-6 gap-y-2.5 @psm:grid-cols-2">
-            {segs.map((s) => (
-              <div key={s.key} className="flex items-center gap-2.5 text-[13px]">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
-                <span className="flex-1 truncate">{s.label}</span>
-                <span className="tnum font-semibold text-label-2">{fmtBytes(s.bytes)}</span>
-              </div>
-            ))}
-            <div className="flex items-center gap-2.5 text-[13px]">
-              <span className="h-2.5 w-2.5 rounded-full bg-fill ring-1 ring-sep" />
-              <span className="flex-1">可用</span>
-              <span className="tnum font-semibold text-label-2">{fmtBytes(pool ? pool.free_bytes ?? Math.max(0, poolSize - used) : Math.max(0, poolSize - used))}</span>
-            </div>
-          </div></div>
-          {o.library && (
-            <div className="mt-4 flex items-center gap-3 rounded-[16px] bg-[color-mix(in_srgb,var(--green)_10%,transparent)] px-4 py-3">
-              <Sparkles size={18} className="text-green" />
-              <div className="flex-1 text-[13px]">
-                母盘共享已节省 <b className="text-green-ink">{fmtBytes(o.library.summary.shared_saved_bytes)}</b>
-                {o.library.summary.reclaimable_duplicate_bytes > 0 && (
-                  <>
-                    ，还有 <b className="text-orange-ink">{fmtBytes(o.library.summary.reclaimable_duplicate_bytes)}</b> 重复可回收
-                  </>
-                )}
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => go("library")}>
-                看详情
-              </Button>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <CardTitle right={<Badge t={alerts.some((a) => a.level === "crit") ? "red" : alerts.length ? "orange" : "green"}>{alerts.length ? `${alerts.length} 条` : "一切正常"}</Badge>}>提醒</CardTitle>
-          <div className="scroll -mx-1 flex max-h-[330px] flex-col gap-2 px-1">
-            {alerts.length === 0 && <div className="py-10 text-center text-[13px] text-label-2">没有需要处理的事项</div>}
-            {alerts.map((a, i) => (
-              <motion.button
-                key={a.id}
-                initial={{ opacity: 0, x: 12 }}
-                animate={{ opacity: 1, x: 0, transition: { delay: 0.2 + i * 0.04 } }}
-                whileHover={{ x: 2 }}
-                onClick={() => a.to && go(a.to as PageKey)}
-                className={cn("flex items-start gap-3 rounded-[14px] px-3 py-2.5 text-left", levelBg[a.level])}
-              >
-                <LevelIcon level={a.level} />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold">{a.title}</div>
-                  {a.detail && <div className="mt-0.5 truncate text-[12px] text-label-2">{a.detail}</div>}
-                </div>
-                {a.to && <ChevronRight size={15} className="mt-0.5 text-label-3" />}
-              </motion.button>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      {/* 第四行：玩家 */}
-      <motion.div variants={rise} className="flex items-center gap-2 px-1 pt-2">
-        <Users size={17} className="text-label-2" />
-        <span className="flex-1 text-[17px] font-bold tracking-[-0.02em]">玩家</span>
-        <Button size="sm" icon={<UserPlus size={14} />} onClick={() => setAdd({})}>
-          添加玩家
-        </Button>
-      </motion.div>
-      <AddPlayerModal open={!!add} volumeId={add?.vol} onClose={() => setAdd(null)} />
-      <div className="grid gap-3.5 @psm:grid-cols-2 @[60rem]:grid-cols-3">
-        {players.length === 0 && (
-          <Card className="@psm:col-span-2 @[60rem]:col-span-3">
-            <div className="grid justify-items-center gap-3 py-6 text-center text-[13px] text-label-2">
-              还没有玩家。每台电脑一块自己的游戏盘，母盘里的游戏一开始就都有。
-              <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAdd({})}>
-                添加第一位玩家
-              </Button>
-            </div>
-          </Card>
-        )}
-        {players.map((p, i) => {
-          const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
-          const spark = history.map((m) => p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0));
-          const usedB = p.volumes.reduce((s, v) => s + v.used_bytes, 0);
-          const sizeB = p.volumes.reduce((s, v) => s + v.logical_size_bytes, 0);
-          // 建好盘但还没在电脑上运行过连接脚本
-          const pending = p.volumes.find((v) => v.role === "clone" && !o.iscsi.exports.some((e) => e.volume_id === v.id && e.initiators.length > 0));
-          return (
-            <Card key={p.name} hover>
-              <div className="flex items-center gap-3">
-                <div className="grid h-11 w-11 place-items-center rounded-full text-[17px] font-bold text-white" style={{ background: `linear-gradient(145deg, ${color}, color-mix(in srgb, ${color} 60%, black))` }}>
-                  {p.name.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-semibold">{p.name}</div>
-                  <div className="text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "还没在 TA 的电脑上运行连接脚本" : "离线"}</div>
-                </div>
-                {p.online ? (
-                  <Badge t="green">
-                    <LiveDot /> 在线
-                  </Badge>
-                ) : pending ? (
-                  <Button size="sm" variant="primary" onClick={() => setAdd({ vol: pending.id })}>
-                    继续连接
-                  </Button>
-                ) : (
-                  <Badge>离线</Badge>
-                )}
-              </div>
-              <div className="mt-4 flex items-end justify-between gap-3">
-                <div>
-                  <div className="text-[11.5px] text-label-2">当前速率</div>
-                  <div className="text-[22px] font-bold tracking-[-0.02em] whitespace-nowrap tnum">{fmtRate(p.rateMbs)}</div>
-                </div>
-                <div className="min-w-0 max-w-[55%] flex-1">
-                  <MiniBars values={spark} color={color} height={44} bars={24} />
-                </div>
-              </div>
-              <div className="mt-3 border-t border-sep pt-3 text-[12px] text-label-2">
-                {p.volumes.length} 块盘 · 已用 {fmtBytes(usedB)} / {fmtBytes(sizeB)}
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+      {storageRow}
+      {pro ? playersRow : firstRow}
     </Page>
   );
 }

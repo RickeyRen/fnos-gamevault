@@ -159,7 +159,10 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                     </div>
                   </div>
                   <div className="min-w-0 text-[13px]">
-                    <div className="font-medium">{v.owner || <span className="text-label-3">未分配</span>}</div>
+                    {/* 简单模式下盘名里已经有玩家名（「Chen 的游戏盘」），不再重复一行 */}
+                    {(pro || (v.role !== "base" && !(v.owner && friendlyName(v).includes(v.owner)))) && (
+                      <div className="font-medium">{v.owner || <span className="text-label-3">未分配</span>}</div>
+                    )}
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-label-2">
                       {t ? (
                         <>
