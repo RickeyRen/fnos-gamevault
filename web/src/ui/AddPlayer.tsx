@@ -241,9 +241,10 @@ function Steps({ step }: { step: number }) {
   return (
     <div className="mb-4 flex items-center gap-2 text-[12px]">
       {items.map((x, i) => (
-        <div key={x} className="flex flex-1 items-center gap-2">
+        <div key={x} className={cn("flex items-center gap-2", i < items.length - 1 && "flex-1")}>
           <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11.5px] font-bold", i < step ? "bg-green text-white" : i === step ? "bg-accent text-white" : "bg-fill text-label-2")}>{i < step ? <Check size={13} /> : i + 1}</span>
-          <span className={cn("whitespace-nowrap", i === step ? "font-semibold text-label" : "text-label-2")}>{x}</span>
+          {/* 手机宽度三段字放不下：只显示当前这一步的名字 */}
+          <span className={cn("whitespace-nowrap", i === step ? "font-semibold text-label" : "hidden text-label-2 sm:inline")}>{x}</span>
           {i < items.length - 1 && <span className="h-px flex-1 bg-sep" />}
         </div>
       ))}

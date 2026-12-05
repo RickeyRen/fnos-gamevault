@@ -58,7 +58,7 @@ export function Modal({
                     <X size={16} />
                   </Dialog.Close>
                 </div>
-                <div className="scroll -mx-1 min-h-0 flex-1 px-1">{children}</div>
+                <div className="scroll -mx-1 min-h-0 flex-1 overflow-x-hidden px-1">{children}</div>
                 {footer && <div className="mt-5 flex justify-end gap-2">{footer}</div>}
               </motion.div>
             </Dialog.Content>

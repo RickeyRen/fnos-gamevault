@@ -79,9 +79,12 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                 新建克隆（高级）
               </Button>
             )}
-            <Button icon={<Plus size={15} />} onClick={() => setModal({ kind: "base" })}>
-              新建母盘
-            </Button>
+            {/* 普通模式：已经有母盘就不再摆「新建母盘」，免得误建第二块 */}
+            {(pro || !sorted.some((v) => v.role === "base")) && (
+              <Button icon={<Plus size={15} />} onClick={() => setModal({ kind: "base" })}>
+                新建母盘
+              </Button>
+            )}
             <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAddPlayer(true)}>
               添加玩家
             </Button>
@@ -437,6 +440,7 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
   const sys = useSystem(!!vol);
   const [portal, setPortal] = useState("");
   const [clean, setClean] = useState(false);
+  const [pro] = useProMode();
   // 默认选速度最快的网口
   const ips = [...(sys?.nas_ips ?? [])].sort((a, b) => b.speed_mbps - a.speed_mbps);
   const p = portal || ips[0]?.ip || "";
@@ -457,6 +461,11 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
       }
     >
       <div className="grid gap-3.5 text-[13px]">
+        {!pro && ips.length <= 1 ? (
+          <div className="text-label-2">
+            NAS 地址：<b className="text-label">{p || "读取中…"}</b>
+          </div>
+        ) : (
         <Field label="走哪个网口" hint="选玩家电脑能直接访问、速度最快的那个 IP">
           <select className={inputCls} value={p} onChange={(e) => setPortal(e.target.value)}>
             {ips.map((x) => (
@@ -467,18 +476,23 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
             ))}
           </select>
         </Field>
-        <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
+        )}
+        {pro && <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
           <input type="checkbox" className="mt-0.5" checked={clean} onChange={(e) => setClean(e.target.checked)} />
           <span>
             清理这台 NAS 上旧的飞牛 iSCSI 自动连接
             <span className="block text-[12px] text-label-2">从飞牛自带 iSCSI 迁移过来、旧盘已删除时才勾；还在用飞牛 iSCSI 的盘不要勾</span>
           </span>
-        </label>
+        </label>}
         <div className="grid gap-1 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12px] text-label-2">
-          <span>脚本会：连上这块盘（开机自动连）→ 盘符沿用 Steam 里登记过的游戏库 → 在线扩到最大；以前装过的多连接计划任务会被移除。</span>
-          <span className="truncate">{t?.iqn}</span>
+          <span>
+            {pro
+              ? "脚本会：连上这块盘（开机自动连）→ 盘符沿用 Steam 里登记过的游戏库 → 在线扩到最大；以前装过的多连接计划任务会被移除。"
+              : "脚本会：连上这块游戏盘，以后开机自动连；Steam 会自动认出盘里的游戏。"}
+          </span>
+          {pro && <span className="truncate">{t?.iqn}</span>}
         </div>
-        <div className="flex items-center justify-between gap-3 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12px]">
+        <div className="flex flex-col items-start gap-2.5 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12px] sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <span className="text-label-2">Steam 显示「没有互联网连接」、某个游戏一直下载不了？在那台电脑上运行修复脚本（会先退出 Steam，修完自动打开）</span>
           <a href={p ? api.toolScriptUrl("steamfix", p) : undefined} download className="shrink-0">
             <Button size="sm" variant="secondary" icon={<Download size={13} />} disabled={!p}>
@@ -676,6 +690,7 @@ const planLabel = (f: string) => ({ daily: "每天", weekly: "每周", monthly: 
 
 function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { overview: o } = useData();
+  const [pro] = useProMode();
   const { busy, run } = useAction();
   const engines: Engine[] = [];
   // 推荐飞牛自己的 ZFS 存储空间（不会在飞牛里多出「未挂载」的空间）；已有 LVM 精简池的老部署排在前面，保持习惯
@@ -696,7 +711,7 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
       open={open}
       onOpenChange={(v) => !v && onClose()}
       title="新建母盘"
-      description="精简分配，建好后不占空间；装好游戏后再为玩家建共享克隆"
+      description={pro ? "精简分配，建好后不占空间；装好游戏后再为玩家建共享克隆" : "全家共用的游戏都装在这块盘上。建好后不占空间，装多少游戏占多少"}
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
@@ -709,11 +724,11 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
       <div className="grid gap-3.5">
         {engines.length > 1 && (
           <Field label="放在哪种存储上">
-            <Segmented id="cb-eng" value={engine} onChange={setEngine} options={engines.map((e) => ({ value: e, label: e === "zfs" ? "飞牛 ZFS 存储空间" : "自建精简池（bcache）" }))} />
+            <Segmented id="cb-eng" value={engine} onChange={setEngine} options={engines.map((e) => ({ value: e, label: e === "zfs" ? (pro ? "飞牛 ZFS 存储空间" : "飞牛存储空间") : pro ? "自建精简池（bcache）" : "GameVault 存储池" }))} />
           </Field>
         )}
         {engines.length === 0 && <div className="text-[13px] text-label-2">没有可用的存储：先在飞牛「存储空间管理」里建一个 ZFS 存储空间（建议单独给游戏用），再回来建母盘。</div>}
-        <Field label={engine === "zfs" ? "存储空间" : "精简池"}>
+        <Field label={engine === "zfs" ? "存储空间" : pro ? "精简池" : "存储池"}>
           <select className={inputCls} value={p} onChange={(e) => setPool(e.target.value)}>
             {engine === "zfs"
               ? zpools.map((x) => (
@@ -734,11 +749,11 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
           <Field label="名称" hint="字母、数字、_ 或 -">
             <input className={inputCls} value={nm} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="容量（GB）">
+          <Field label="容量（GB）" hint={pro ? undefined : `${(size / 1024).toFixed(1)} TB；只是上限，不会马上占用`}>
             <input className={inputCls} type="number" min={10} value={size} onChange={(e) => setSize(+e.target.value)} />
           </Field>
         </div>
-        {engine === "zfs" && (
+        {engine === "zfs" && pro && (
           <Field label="块大小" hint={zp ? `自动：${zp.layout?.startsWith("raidz") ? "RAIDZ 上用" : "用"} ${zp.rec_volblocksize ?? "32K"}` : undefined}>
             <Segmented id="cb-vbs" value={vbs} onChange={setVbs} options={["auto", "16K", "32K", "64K", "128K"].map((x) => ({ value: x, label: x === "auto" ? "自动" : x }))} />
           </Field>
