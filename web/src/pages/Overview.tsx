@@ -103,7 +103,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
           <div className="mb-1 flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 text-[13px] font-semibold text-label-2">
-                <LiveDot on={totalRate > 0.5} /> 游戏盘吞吐
+                <LiveDot on={totalRate > 0.5} /> {pro ? "游戏盘吞吐" : "游戏盘读写速度"}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <Stat value={Number(rateN)} decimals={rateU === "GB/s" ? 2 : rateN.includes(".") ? 1 : 0} size={40} />
@@ -113,7 +113,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <div className="flex gap-5 text-[12px]">
               <Legend color="#0a84ff" label="读取" value={fmtRate(io.read_mbs)} />
               <Legend color="#bf5af2" label="写入" value={fmtRate(io.write_mbs)} />
-              <Legend color="var(--label-3)" label="峰值" value={fmtRate(peak)} />
+              <Legend color="var(--label-3)" label={pro ? "峰值" : "最高"} value={fmtRate(peak)} />
             </div>
           </div>
           {hist.length > 1 ? (
@@ -129,7 +129,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <ActivityRings rings={rings} size={150} stroke={15} />
             <div className="flex flex-col gap-3.5">
               <RingStat color="#ff2d55" label="在线玩家" value={`${online}/${players.length}`} />
-              <RingStat color="#30d158" label="缓存命中" value={`${(rings[1].pct || 0).toFixed(0)}%`} />
+              <RingStat color="#30d158" label={pro ? "缓存命中" : "加速命中"} value={`${(rings[1].pct || 0).toFixed(0)}%`} />
               <RingStat color="#0a84ff" label="存储已用" value={`${(pool?.cap_pct ?? 0).toFixed(1)}%`} />
             </div>
           </div>

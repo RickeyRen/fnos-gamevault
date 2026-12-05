@@ -16,30 +16,30 @@ export function computeAlerts(o: Overview | null, m: Metrics | null): Alert[] {
   const sys = m?.system ?? o.metrics.system;
 
   for (const p of o.storage.lvm_bcache.pools) {
-    if (p.cap_pct >= 90) out.push({ id: `thin-${p.name}`, level: "crit", title: `精简池 ${p.lv} 已用 ${p.cap_pct.toFixed(1)}%`, detail: "写满后所有游戏盘会被冻结，请立即扩容或清理", to: "volumes" });
-    else if (p.cap_pct >= 80) out.push({ id: `thin-${p.name}`, level: "warn", title: `精简池 ${p.lv} 已用 ${p.cap_pct.toFixed(1)}%`, to: "volumes" });
-    if (p.metadata_pct >= 80) out.push({ id: `meta-${p.name}`, level: p.metadata_pct >= 90 ? "crit" : "warn", title: `精简池元数据已用 ${p.metadata_pct.toFixed(1)}%`, detail: "元数据写满会导致精简池只读", to: "volumes" });
+    if (p.cap_pct >= 90) out.push({ id: `thin-${p.name}`, level: "crit", title: `游戏存储空间快满了（已用 ${p.cap_pct.toFixed(1)}%）`, detail: "写满后所有玩家的游戏盘都会卡住。让玩家删掉不玩的游戏，或给存储空间加硬盘", to: "volumes" });
+    else if (p.cap_pct >= 80) out.push({ id: `thin-${p.name}`, level: "warn", title: `游戏存储空间已用 ${p.cap_pct.toFixed(1)}%`, detail: "还够用，但该开始清理不玩的游戏了", to: "volumes" });
+    if (p.metadata_pct >= 80) out.push({ id: `meta-${p.name}`, level: p.metadata_pct >= 90 ? "crit" : "warn", title: `存储空间的索引区快满了（${p.metadata_pct.toFixed(1)}%）`, detail: "满了以后游戏盘会变成只读。需要扩大精简池的元数据区（专业操作）", to: "volumes" });
   }
   for (const p of o.storage.zfs.pools) {
-    if (p.health !== "ONLINE") out.push({ id: `zh-${p.name}`, level: "crit", title: `ZFS 池状态 ${p.health}`, detail: p.name, to: "disks" });
-    if (p.cap_pct >= 85) out.push({ id: `zc-${p.name}`, level: "warn", title: `ZFS 池已用 ${p.cap_pct}%`, detail: p.name, to: "disks" });
+    if (p.health !== "ONLINE") out.push({ id: `zh-${p.name}`, level: "crit", title: `存储空间状态异常（${p.health}）`, detail: `${p.name}：可能有硬盘掉线或损坏，到飞牛「存储空间」里查看`, to: "disks" });
+    if (p.cap_pct >= 85) out.push({ id: `zc-${p.name}`, level: "warn", title: `存储空间已用 ${p.cap_pct}%`, detail: `${p.name}：快满时读写会变慢，清理不玩的游戏`, to: "disks" });
   }
   for (const b of m?.bcaches ?? o.storage.lvm_bcache.bcaches) {
-    if (b.cache_mode !== "writeback" && b.cache_mode !== "") out.push({ id: `bcm-${b.name}`, level: "info", title: `${b.name} 不在写回模式（${b.cache_mode}）`, to: "performance" });
-    if (b.state === "no cache") out.push({ id: `bcn-${b.name}`, level: "crit", title: `${b.name} 缓存盘未挂载`, detail: "当前直接读写机械盘，性能大幅下降", to: "performance" });
-    if (b.cache_size_bytes && b.dirty_bytes / b.cache_size_bytes > 0.3) out.push({ id: `bcd-${b.name}`, level: "warn", title: `${b.name} 脏数据较多`, detail: b.dirty_data_str, to: "performance" });
+    if (b.cache_mode !== "writeback" && b.cache_mode !== "") out.push({ id: `bcm-${b.name}`, level: "info", title: `NVMe 加速没有开写回模式（${b.cache_mode}）`, detail: "游戏写入会慢一些；在「系统」页可以一键应用推荐设置", to: "performance" });
+    if (b.state === "no cache") out.push({ id: `bcn-${b.name}`, level: "crit", title: "NVMe 加速盘没有挂上", detail: "游戏现在直接从机械硬盘读，加载会明显变慢；重启一次 NAS 通常能恢复", to: "performance" });
+    if (b.cache_size_bytes && b.dirty_bytes / b.cache_size_bytes > 0.3) out.push({ id: `bcd-${b.name}`, level: "warn", title: "加速盘里等待写回硬盘的数据较多", detail: `${b.dirty_data_str}：一般会自动写回；不要在这时给 NAS 断电`, to: "performance" });
   }
-  if (sys.swap_total_bytes && sys.swap_used_pct >= 90) out.push({ id: "swap", level: "warn", title: `Swap 已用 ${sys.swap_used_pct.toFixed(0)}%`, detail: "内存吃紧，NAS 整体会变慢", to: "performance" });
-  if (sys.mem_used_pct >= 95) out.push({ id: "mem", level: "crit", title: `内存已用 ${sys.mem_used_pct.toFixed(0)}%` , to: "performance"});
+  if (sys.swap_total_bytes && sys.swap_used_pct >= 90) out.push({ id: "swap", level: "warn", title: "NAS 内存不够用了", detail: `交换区已用 ${sys.swap_used_pct.toFixed(0)}%，整台 NAS 都会变慢。关掉不用的 Docker 容器 / 虚拟机，或给 NAS 加内存`, to: "performance" });
+  if (sys.mem_used_pct >= 95) out.push({ id: "mem", level: "crit", title: `NAS 内存快用完了（${sys.mem_used_pct.toFixed(0)}%）`, detail: "可能导致程序被系统强制关闭。关掉不用的 Docker 容器 / 虚拟机", to: "performance"});
 
   for (const d of o.storage.disks) {
-    if (d.health && d.health !== "PASSED" && d.health !== "OK") out.push({ id: `dh-${d.name}`, level: "crit", title: `硬盘 ${d.name} 健康检查未通过`, detail: `${d.model} · ${d.serial}`, to: "disks" });
-    if ((d.temp_c ?? 0) >= 55) out.push({ id: `dt-${d.name}`, level: "warn", title: `硬盘 ${d.name} 温度 ${d.temp_c}°C`, to: "disks" });
+    if (d.health && d.health !== "PASSED" && d.health !== "OK") out.push({ id: `dh-${d.name}`, level: "crit", title: `硬盘 ${d.name} 可能快坏了`, detail: `健康检查没通过（${d.model}，序列号 ${d.serial}）。尽快备份重要数据并更换这块硬盘`, to: "disks" });
+    if ((d.temp_c ?? 0) >= 55) out.push({ id: `dt-${d.name}`, level: "warn", title: `硬盘 ${d.name} 温度偏高（${d.temp_c}°C）`, detail: "长期高温会缩短硬盘寿命；检查机箱风扇和通风", to: "disks" });
   }
   for (const v of o.storage.volumes) for (const w of v.warnings) out.push({ id: `vw-${v.id}-${w}`, level: "info", title: friendlyName(v), detail: w, to: "volumes" });
 
   const lib = o.library?.summary;
-  if (lib && lib.reclaimable_duplicate_bytes > 20 * 1024 ** 3) out.push({ id: "dup", level: "info", title: `${lib.duplicate_waste_games} 款游戏重复占用空间`, detail: "可移入母盘共享", to: "library" });
+  if (lib && lib.reclaimable_duplicate_bytes > 20 * 1024 ** 3) out.push({ id: "dup", level: "info", title: `${lib.duplicate_waste_games} 款游戏重复占用空间`, detail: "几个玩家各装了一份；合并进母盘后只占一份空间", to: "library" });
 
   const order: Record<Level, number> = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.level] - order[b.level]);

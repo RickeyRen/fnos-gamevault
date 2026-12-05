@@ -12,6 +12,7 @@ import type { Engine, ExportInfo, SystemInfo, Target, Volume, ZfsPool } from "..
 import { Badge, Bar, Button, Card, CardTitle, Empty, Field, LiveDot, Page, Segmented, Skeleton, inputCls, type Tone } from "../ui/core";
 import { Modal } from "../ui/overlay";
 import { AddPlayerModal } from "../ui/AddPlayer";
+import { MoreMenu } from "../ui/menu";
 
 const roleTone: Record<string, Tone> = { base: "orange", clone: "blue", private: "indigo", standalone: "gray" };
 const engineLabel = (e: string) => (e === "zfs" ? "ZFS" : "LVM-thin");
@@ -40,6 +41,19 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
   const targets = o.iscsi.targets;
   const order = { base: 0, clone: 1, private: 2, standalone: 3 } as Record<string, number>;
   const sorted = [...vols].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name));
+  const exportVol = (v: Volume) =>
+    run(`ex-${v.id}`, () =>
+      api.exportVolume({ volume_id: v.id }).catch((err: Error) => {
+        // 没绑定电脑：让用户明确选择「不限电脑」，否则局域网里谁都能读写这块盘
+        if (!err.message.includes("还没绑定电脑")) throw err;
+        if (!confirm(`${friendlyName(v)} 还没绑定玩家电脑。\n\n不绑定的话，局域网里任何设备都能连上并读写这块盘。建议用「添加玩家」或下载连接脚本，运行时会自动绑定那台电脑。\n\n仍然不限电脑开放？`)) throw new Error("已取消");
+        return api.exportVolume({ volume_id: v.id, open: true });
+      }),
+    );
+  const unexportVol = (v: Volume, t: Target, online: boolean) => {
+    if (online && !confirm(`${friendlyName(v)} 有玩家电脑正连着，强制停止会让对方的游戏盘突然消失（正在玩的游戏会崩溃），继续？`)) return;
+    run(`un-${v.id}`, () => api.unexportVolume({ iqn: t.iqn, force: online }));
+  };
 
   return (
     <Page>
@@ -171,6 +185,33 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                     </div>
                     <Bar pct={pct} color={pct > 90 ? "var(--red)" : pct > 75 ? "var(--orange)" : "var(--accent)"} />
                   </div>
+                  {!pro && (
+                    <div className="flex items-center gap-1.5 @pmd:col-start-3 @pmd:row-span-2 @pmd:row-start-1 @pmd:justify-end @[60rem]:col-start-4 @[60rem]:row-span-1">
+                      {v.role !== "base" &&
+                        (t ? (
+                          <Button size="sm" icon={<Terminal size={13} />} onClick={() => setModal({ kind: "script", vol: v })} title="下载后拷到玩家电脑上双击运行">
+                            连接脚本
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="primary" icon={<Link2 size={13} />} loading={busy === `ex-${v.id}`} onClick={() => exportVol(v)}>
+                            开放给玩家电脑
+                          </Button>
+                        ))}
+                      <MoreMenu
+                        items={[
+                          { key: "role", label: "改名字 / 归属", icon: <Pencil size={14} />, onSelect: () => setModal({ kind: "role", vol: v }) },
+                          ...(t ? [{ key: "access", label: "只允许哪台电脑连接", icon: <ShieldCheck size={14} />, onSelect: () => setModal({ kind: "access", vol: v }) }] : []),
+                          { key: "expand", label: "扩大容量", icon: <Maximize2 size={14} />, onSelect: () => setModal({ kind: "expand", vol: v }) },
+                          ...(v.role === "clone"
+                            ? [{ key: "refresh", label: "清空，恢复成和母盘一样", icon: <RotateCcw size={14} />, danger: true, separate: true, onSelect: () => setModal({ kind: "refresh", vol: v }) }]
+                            : []),
+                          ...(t ? [{ key: "un", label: "停止开放给玩家电脑", icon: <Link2Off size={14} />, danger: true, separate: v.role !== "clone", onSelect: () => unexportVol(v, t, online) }] : []),
+                          { key: "del", label: "删除这块盘", icon: <Trash2 size={14} />, danger: true, separate: !t && v.role !== "clone", onSelect: () => setModal({ kind: "delete", vol: v }) },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  {pro && (
                   <div className="flex flex-wrap gap-1.5 @pmd:col-start-3 @pmd:row-span-2 @pmd:row-start-1 @pmd:justify-end @[60rem]:col-start-4 @[60rem]:row-span-1">
                     <IconBtn title="改名字 / 归属" onClick={() => setModal({ kind: "role", vol: v })}>
                       <Pencil size={15} />
@@ -195,25 +236,13 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                           title={pro ? "取消 iSCSI 导出" : "停止开放给玩家电脑"}
                           danger
                           loading={busy === `un-${v.id}`}
-                          onClick={() => {
-                            if (online && !confirm(`${friendlyName(v)} 有玩家电脑正连着，强制取消导出会让对方掉盘，继续？`)) return;
-                            run(`un-${v.id}`, () => api.unexportVolume({ iqn: t.iqn, force: online }));
-                          }}
+                          onClick={() => unexportVol(v, t, online)}
                         >
                           <Link2Off size={15} />
                         </IconBtn>
                       </>
                     ) : v.role === "base" && !pro ? null : (
-                      <IconBtn title={pro ? "导出为 iSCSI 磁盘" : "开放给玩家电脑"} loading={busy === `ex-${v.id}`} onClick={() =>
-                          run(`ex-${v.id}`, () =>
-                            api.exportVolume({ volume_id: v.id }).catch((err: Error) => {
-                              // 没绑定电脑：让用户明确选择「不限电脑」，否则局域网里谁都能读写这块盘
-                              if (!err.message.includes("还没绑定电脑")) throw err;
-                              if (!confirm(`${v.name} 还没绑定玩家电脑。\n\n不绑定的话，局域网里任何设备都能连上并读写这块盘。建议先导出给自己测试，然后马上在「绑定玩家电脑 / CHAP」里绑定。\n\n仍然不限电脑导出？`)) throw new Error("已取消导出");
-                              return api.exportVolume({ volume_id: v.id, open: true });
-                            }),
-                          )
-                        }>
+                      <IconBtn title={pro ? "导出为 iSCSI 磁盘" : "开放给玩家电脑"} loading={busy === `ex-${v.id}`} onClick={() => exportVol(v)}>
                         <Link2 size={15} />
                       </IconBtn>
                     )}
@@ -221,6 +250,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       <Trash2 size={15} />
                     </IconBtn>
                   </div>
+                  )}
                   {v.warnings.length > 0 && <div className="text-[12px] text-orange-ink @pmd:col-span-3 @[60rem]:col-span-4">⚠ {v.warnings.join("；")}</div>}
                 </motion.div>
               );
