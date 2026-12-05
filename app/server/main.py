@@ -25,6 +25,7 @@ from auth import Auth
 from benchmark import BenchmarkRunner
 import client_script
 import safety
+import friendly_errors
 import system_check
 import volume_ops
 from clone_orchestrator import CloneOrchestrator
@@ -558,6 +559,8 @@ class GameVaultHandler(BaseHTTPRequestHandler):
         pass
 
     def _send_json(self, obj: object, code: int = 200, cookie: str = "") -> None:
+        if isinstance(obj, dict) and obj.get("ok") is False and isinstance(obj.get("error"), str):
+            obj = {**obj, "error": friendly_errors.explain(obj["error"])}
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")

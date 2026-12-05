@@ -507,7 +507,7 @@ class MergeRunner:
             if after:
                 after(result)
         except Exception as e:  # noqa: BLE001
-            result["errors"].append(str(e))
+            result["errors"].append(friendly_errors.explain(str(e)))
             self._log(str(e), "error")
         finally:
             self._set("恢复 iSCSI 导出", 0.95)
@@ -646,7 +646,7 @@ class MergeRunner:
                     try:
                         m.__exit__(None, None, None)
                     except Exception as e:  # noqa: BLE001
-                        result["errors"].append(f"卸载 {m.name}: {e}")
+                        result["errors"].append(friendly_errors.explain(f"卸载 {m.name}: {e}"))
 
             if copied_ok:
                 rebuild = clones
@@ -667,7 +667,7 @@ class MergeRunner:
                     result["errors"].append("克隆盘未重建（有玩家在线），下次合并时会自动重建")
             result["status"] = "ok" if copied_ok and not result["errors"] else ("partial" if copied_ok else "error")
         except Exception as e:  # noqa: BLE001
-            result["errors"].append(str(e))
+            result["errors"].append(friendly_errors.explain(str(e)))
             self._log(str(e), "error")
         finally:
             self._set("恢复 iSCSI 导出", 0.97)

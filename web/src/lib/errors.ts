@@ -21,6 +21,8 @@ const RULES: { re: RegExp; text?: string; hint: string }[] = [
 
 export function humanError(raw: unknown): HumanError {
   const msg = String((raw as Error)?.message ?? raw ?? "").trim() || "操作失败";
+  // 后端（friendly_errors.py）已经把系统英文报错翻成「中文说明（原文：…）」，不用再补一句
+  if (msg.includes("原文：")) return { text: msg };
   for (const r of RULES) {
     if (r.re.test(msg)) {
       // 原文是中文且有意义时保留原文，只补一句下一步；纯英文 / 状态码直接换成中文说法
