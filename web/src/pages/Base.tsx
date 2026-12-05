@@ -113,11 +113,6 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
         </Card>
       ) : (
         <>
-          <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
-            <FlowCard base={info.topology.base ?? ""} clones={clones} running={running} progress={info.state.progress} />
-            <ScheduleCard schedule={info.schedule} onChange={setSchedule} last={info.history[0]} />
-          </div>
-
           {blocked && !running && (
             <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-5 py-4 text-[13px]">
               <ShieldAlert size={18} className="mt-0.5 shrink-0 text-orange" />
@@ -130,6 +125,11 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
               </div>
             </motion.div>
           )}
+
+          <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
+            <FlowCard base={info.topology.base ?? ""} clones={clones} running={running} progress={info.state.progress} />
+            <ScheduleCard schedule={info.schedule} onChange={setSchedule} last={info.history[0]} />
+          </div>
 
           <AnimatePresence>{(running || info.state.log.length > 0) && <RunCard info={info} />}</AnimatePresence>
 
@@ -221,8 +221,8 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
   const colors = ["#0a84ff", "#ff375f", "#30d158", "#bf5af2"];
   return (
     <Card>
-      <CardTitle sub="① 把每个人新装的游戏收进母盘　② 每个人的游戏盘换成新母盘">合并流程</CardTitle>
-      <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 py-4">
+      <CardTitle sub="① 把每个人新装的游戏收进母盘　② 每人换上新母盘复制的游戏盘">合并流程</CardTitle>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 py-4">
         <div className="flex flex-col gap-2">
           {clones.map((c, i) => (
             <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="自己装了新游戏" />
@@ -234,7 +234,7 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
             <HardDrive size={20} />
           </div>
           <div className="text-[13.5px] font-semibold">母盘</div>
-          <div className="max-w-full truncate text-[11px] text-label-2">{pro ? base : "全家共享"}</div>
+          <div className="max-w-full whitespace-nowrap text-[11px] text-label-2 @pmd:truncate">{pro ? base : "全家共享"}</div>
         </motion.div>
         <Flow on={running && progress >= 0.86} />
         <div className="flex flex-col gap-2">
@@ -250,13 +250,14 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
 
 function Node({ color, title, sub }: { color: string; title: string; sub: string }) {
   return (
-    <div className="flex items-center gap-2.5 rounded-[16px] bg-fill px-3 py-2.5">
+    // 手机宽度：头像在上、名字在下、不显示说明，五列才放得下
+    <div className="flex min-w-0 flex-col items-center gap-1 rounded-[16px] bg-fill px-2 py-2 @pmd:flex-row @pmd:gap-2.5 @pmd:px-3 @pmd:py-2.5">
       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: color }}>
         <User size={15} />
       </span>
-      <div className="min-w-0">
-        <div className="truncate text-[13px] font-semibold">{title}</div>
-        <div className="truncate text-[11px] text-label-2">{sub}</div>
+      <div className="min-w-0 max-w-full text-center @pmd:text-left">
+        <div className="truncate text-[12px] font-semibold @pmd:text-[13px]">{title}</div>
+        <div className="hidden truncate text-[11px] text-label-2 @pmd:block">{sub}</div>
       </div>
     </div>
   );
@@ -324,8 +325,15 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
   );
 }
 
+// 637 分钟这种数字没人算得过来：超过 1 小时换成「10 小时 37 分」
+const fmtDur = (sec: number) => {
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ""}`;
+};
 const addedText = (h: MergeResult) => {
   const dirs = h.added.filter((a) => a.kind === "folder").length;
+  if (!h.added.length) return "没有新游戏";
   return `并入 ${h.added.length - dirs} 款游戏${dirs ? `、${dirs} 个文件夹` : ""}`;
 };
 // 退回还原点 / 替换母盘也记在这里：没有并入内容，只说成没成功
@@ -356,15 +364,24 @@ function RunCard({ info }: { info: MergeInfo }) {
   );
 }
 
+const actionText = (a: string) => (a === "add" ? "新游戏" : a === "folder" ? "文件夹" : "更新");
+const sourceText = (g: MergeInfo["preview"][number]) => `来自 ${g.source}${g.owners.length > 1 ? `（${g.owners.length} 人都有）` : ""}`;
+
 function GameRow({ g, i }: { g: MergeInfo["preview"][number]; i: number }) {
   return (
-    <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid items-center gap-3 rounded-[14px] bg-fill px-3 py-2 @psm:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
+    <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[14px] bg-fill px-3 py-2 @pmd:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
       <div className="flex min-w-0 items-center gap-3">
         <img src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`} alt="" loading="lazy" className="h-[30px] w-[80px] shrink-0 rounded-[7px] object-cover" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
-        <span className="truncate text-[13.5px] font-semibold">{g.name}</span>
+        <div className="min-w-0">
+          <div className="truncate text-[13.5px] font-semibold">{g.name}</div>
+          {/* 手机宽度：类型和来源并成一行小字 */}
+          <div className="truncate text-[11.5px] text-label-2 @pmd:hidden">{actionText(g.action)} · {sourceText(g)}</div>
+        </div>
       </div>
-      <Badge t={g.action === "add" ? "green" : g.action === "folder" ? "gray" : "blue"}>{g.action === "add" ? "新游戏" : g.action === "folder" ? "文件夹" : "更新"}</Badge>
-      <span className="text-[12px] text-label-2">来自 {g.source}{g.owners.length > 1 && `（${g.owners.length} 人都有）`}</span>
+      <span className="hidden @pmd:block">
+        <Badge t={g.action === "add" ? "green" : g.action === "folder" ? "gray" : "blue"}>{actionText(g.action)}</Badge>
+      </span>
+      <span className="hidden text-[12px] text-label-2 @pmd:block">{sourceText(g)}</span>
       <span className="text-right text-[13px] font-semibold tnum">{fmtBytes(g.size_bytes)}</span>
     </motion.div>
   );
@@ -382,7 +399,7 @@ function HistoryRow({ h }: { h: MergeResult }) {
             {statusText(h)} <span className="font-normal text-label-2">· {fmtBytes(h.bytes)}</span>
           </div>
           <div className="text-[12px] text-label-2">
-            {fmtTime(h.started_at)} · {h.reason} · 用时 {dur >= 60 ? `${Math.round(dur / 60)} 分钟` : `${dur} 秒`}
+            {fmtTime(h.started_at)} · {h.reason} · 用时 {fmtDur(dur)}
           </div>
         </div>
         <motion.span animate={{ rotate: open ? 180 : 0 }} className="text-label-3">
@@ -419,6 +436,7 @@ function HistoryRow({ h }: { h: MergeResult }) {
 /* ---------- 从备份目录导入 ---------- */
 function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () => void }) {
   const toast = useToast();
+  const [pro] = useProMode();
   const [rows, setRows] = useState<{ name: string; path: string }[]>([]);
   const [picking, setPicking] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -440,14 +458,18 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
   return (
     <Card>
       <CardTitle
-        sub="把 NAS 上已有的游戏目录（旧游戏盘的备份、拷过来的 SteamLibrary）并入母盘；玩家不用断开"
+        sub={pro ? "把 NAS 上已有的游戏目录（旧游戏盘的备份、拷过来的 SteamLibrary）并入母盘；玩家不用断开" : "把 NAS 上已有的游戏收进母盘，导入时大家照常玩"}
         right={<Button size="sm" icon={<Plus size={13} />} disabled={disabled} onClick={() => setRows([...rows, { name: `来源${rows.length + 1}`, path: "" }])}>添加目录</Button>}
       >
         <span className="inline-flex items-center gap-2"><FolderInput size={17} /> 从备份导入</span>
       </CardTitle>
       {rows.length === 0 ? (
         <div className="rounded-[16px] bg-fill px-4 py-5 text-[13px] leading-relaxed text-label-2">
-          目录里有 <b>SteamLibrary</b>（或直接就是 Steam 库）时，按 appmanifest 识别游戏、同一款取最新版本；其他顶层文件夹（战网、米哈游等）按「新文件覆盖旧文件、不删除」合并。导入完成后克隆盘需要重建一次才能看到新游戏（玩家都离线时自动重建，否则等下次合并）。
+          {pro ? (
+            <>目录里有 <b>SteamLibrary</b>（或直接就是 Steam 库）时，按 appmanifest 识别游戏、同一款取最新版本；其他顶层文件夹（战网、米哈游等）按「新文件覆盖旧文件、不删除」合并。导入完成后克隆盘需要重建一次才能看到新游戏（玩家都离线时自动重建，否则等下次合并）。</>
+          ) : (
+            <>NAS 上已经存着游戏（比如旧电脑备份出来的 Steam 游戏文件夹）？点「添加目录」选中它，就能直接收进母盘，不用重新下载。导入完成后，等大家都关机时会自动更新到每个人的游戏盘（最晚在下次合并时）。</>
+          )}
         </div>
       ) : (
         <div className="grid gap-2.5">
