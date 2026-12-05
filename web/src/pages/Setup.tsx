@@ -238,6 +238,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
 function StorageStep({ o, ok }: { o: Overview; ok: boolean }) {
   const { refresh } = useData();
   const pools = o.storage.zfs.available ? o.storage.zfs.pools : [];
+  const [pro] = useProMode();
   if (ok)
     return (
       <div className="grid gap-2">
@@ -248,7 +249,7 @@ function StorageStep({ o, ok }: { o: Overview; ok: boolean }) {
         ))}
         {o.storage.lvm_bcache.pools.map((p) => (
           <div key={p.name} className="flex items-center gap-2">
-            <Check size={15} className="text-green" /> 精简池 {p.vg}/{p.lv}，剩余 {fmtBytes(p.free_bytes)}
+            <Check size={15} className="text-green" /> {pro ? `精简池 ${p.vg}/${p.lv}` : "GameVault 存储池"}，剩余 {fmtBytes(p.free_bytes)}
           </div>
         ))}
       </div>
@@ -282,6 +283,7 @@ const planLabel = (f: string) => ({ daily: "每天", weekly: "每周", monthly: 
 
 function BaseStep({ o }: { o: Overview }) {
   const { busy, run } = useAction();
+  const [pro] = useProMode();
   const s = setupState(o);
   const zpools = o.storage.zfs.available ? o.storage.zfs.pools : [];
   const thin = o.storage.lvm_bcache.pools;
@@ -289,7 +291,7 @@ function BaseStep({ o }: { o: Overview }) {
   const ranked = [...zpools].sort((a, b) => Number(!!a.fnos_snapshot_plan) - Number(!!b.fnos_snapshot_plan) || b.free_bytes - a.free_bytes);
   const choices: { key: string; engine: "zfs" | "lvm-thin"; pool: string; label: string; free: number; z?: ZfsPool }[] = [
     ...ranked.map((p) => ({ key: "z:" + p.name, engine: "zfs" as const, pool: p.name, label: zfsPoolLabel(p), free: p.free_bytes, z: p })),
-    ...thin.map((p) => ({ key: "t:" + p.name, engine: "lvm-thin" as const, pool: `${p.vg}/${p.lv}`, label: `精简池 ${p.vg}/${p.lv}`, free: p.free_bytes })),
+    ...thin.map((p) => ({ key: "t:" + p.name, engine: "lvm-thin" as const, pool: `${p.vg}/${p.lv}`, label: pro ? `精简池 ${p.vg}/${p.lv}` : `GameVault 存储池（${p.vg}）`, free: p.free_bytes })),
   ];
   const [key, setKey] = useState("");
   const [size, setSize] = useState(2048);
@@ -299,7 +301,7 @@ function BaseStep({ o }: { o: Overview }) {
     return (
       <div className="grid gap-2">
         <div className="flex items-center gap-2">
-          <Check size={15} className="text-green" /> 母盘「{s.base.display_name || s.base.name}」已建好，容量 {fmtBytes(s.base.logical_size_bytes)}，已格式化，Windows 连上就能用。
+          <Check size={15} className="text-green" /> {pro ? `母盘「${s.base.display_name || s.base.name}」` : "母盘"}已建好，容量 {fmtBytes(s.base.logical_size_bytes)}，已格式化，Windows 连上就能用。
         </div>
         <div className="text-label-2">以后容量不够了，可以在「游戏盘」页里随时扩大，不影响已装的游戏。</div>
       </div>
@@ -313,7 +315,7 @@ function BaseStep({ o }: { o: Overview }) {
     <div className="grid gap-4">
       <div>
         <Term k="母盘" />
-        是精简分配的：写多少占多少，建好时几乎不占空间，所以容量可以按「以后可能装多少游戏」来填。
+        不会一次占满：装多少游戏占多少，建好时几乎不占空间，所以容量可以按「以后可能装多少游戏」来填。
       </div>
       {choices.length > 1 && (
         <Field label="放在哪个存储空间">
