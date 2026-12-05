@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { friendlyName } from "../lib/derive";
+import { targetOf } from "../lib/setup";
 import { api } from "../lib/api";
-import { useData } from "../lib/store";
+import { useData, useProMode } from "../lib/store";
 import { useToast } from "../ui/overlay";
-import { cn } from "../lib/format";
+import { cn, fmtRate } from "../lib/format";
 import type { Tuning, Volume } from "../lib/types";
 import { Badge, Button, Card, CardTitle, Empty, LiveDot, Page, Skeleton } from "../ui/core";
 import { Row, ScriptModal } from "./Volumes";
@@ -38,6 +39,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
   const [applying, setApplying] = useState(false);
   const [results, setResults] = useState<{ item: string; ok: boolean; msg: string }[]>([]);
   const [scriptVol, setScriptVol] = useState<Volume | undefined>();
+  const [pro] = useProMode();
 
   const loadTuning = () => api.tuning().then(setTuning).catch(() => {});
   useEffect(() => {
@@ -75,6 +77,90 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
       setApplying(false);
     }
   };
+
+  if (!pro) {
+    // 简单模式：只回答「谁连上了、没连上怎么办、网络够不够快」
+    const players = o.storage.volumes.filter((v) => v.role !== "base");
+    const speed = nic?.speed_mbps ?? 0;
+    const tuned = !!(tuning && ringOk && sysOk);
+    return (
+      <Page>
+        <PageHeader title="连接" sub="看谁的电脑连上了游戏盘；没连上的，下载连接脚本到那台电脑上运行" />
+        <Card>
+          <CardTitle sub="玩家电脑开机后会自动连上自己的游戏盘">玩家电脑</CardTitle>
+          {players.length === 0 ? (
+            <Empty title="还没有玩家">
+              <Button variant="primary" onClick={() => go("volumes")}>
+                去添加玩家
+              </Button>
+            </Empty>
+          ) : (
+            <div className="grid gap-2">
+              {players.map((v) => {
+                const t = targetOf(v, targets);
+                const ips = t?.active_clients.map((c) => c.client_ip).filter(Boolean) ?? [];
+                const b = live?.blocks[v.block_name];
+                const rate = b ? b.read_mbs + b.write_mbs : 0;
+                return (
+                  <div key={v.id} className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3">
+                    <LiveDot on={ips.length > 0} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14px] font-semibold">{friendlyName(v)}</div>
+                      <div className="text-[12.5px] text-label-2">
+                        {ips.length
+                          ? `已连上 · 电脑 ${ips.join("、")}${rate > 0.5 ? ` · 正在读写 ${fmtRate(rate)}` : ""}`
+                          : t
+                            ? "没连上：那台电脑关机了，或者还没运行过连接脚本"
+                            : "还没开放给玩家电脑"}
+                      </div>
+                    </div>
+                    {t ? (
+                      !ips.length && (
+                        <Button size="sm" icon={<Terminal size={13} />} onClick={() => setScriptVol(v)}>
+                          连接脚本
+                        </Button>
+                      )
+                    ) : (
+                      <Button size="sm" variant="primary" onClick={() => go("volumes")}>
+                        去开放
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+        <Card>
+          <CardTitle sub="游戏加载有多快，主要看 NAS 和玩家电脑之间的网络">网络</CardTitle>
+          <div className="grid gap-2.5 text-[13px]">
+            <div className="flex items-center gap-2">
+              <Network size={15} className="text-label-2" />
+              {speed ? (
+                <span>
+                  NAS 网口 <b>{speed >= 1000 ? `${speed / 1000} Gb/s` : `${speed} Mb/s`}</b>：
+                  {speed >= 10000 ? "万兆，游戏加载接近本地固态硬盘" : speed >= 2500 ? "2.5G，比大多数机械硬盘快" : "千兆，最快约 110 MB/s，大游戏首次加载会慢一些"}
+                </span>
+              ) : (
+                <span className="text-label-2">读不到网口速度（虚拟网卡或驱动不报告），不影响使用</span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {tuned ? <CheckCircle2 size={15} className="text-green" /> : <SlidersHorizontal size={15} className="text-label-2" />}
+              <span className="flex-1">{tuned ? "网络参数已优化" : "可以一键优化网络参数，让大文件传输更快（安全，NAS 重启后要再点一次）"}</span>
+              {!tuned && (
+                <Button size="sm" loading={applying} disabled={!tuning} onClick={apply}>
+                  一键优化
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+        <div className="px-2 text-[12px] text-label-2">想看 iSCSI 目标、会话和具体参数？打开左下角的「专业模式」。</div>
+        <ScriptModal vol={scriptVol} targets={targets} onClose={() => setScriptVol(undefined)} />
+      </Page>
+    );
+  }
 
   return (
     <Page>

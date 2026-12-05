@@ -7,7 +7,7 @@ import { api, session } from "../lib/api";
 import type { Blueprint, SystemInfo } from "../lib/types";
 import { useAction } from "../lib/useAction";
 import { Badge, Button, Card, CardTitle, LoadError, Page, Skeleton, useCopy } from "../ui/core";
-import { useData } from "../lib/store";
+import { useData, useProMode } from "../lib/store";
 import { fmtBytes } from "../lib/format";
 import { Row, zfsPoolLabel } from "./Volumes";
 import { PasswordForm } from "../ui/PasswordForm";
@@ -17,6 +17,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
   const [bp, setBp] = useState<Blueprint | null>(null);
   const { busy, run } = useAction();
   const { overview: o } = useData();
+  const [pro] = useProMode();
   const [loadErr, setLoadErr] = useState("");
   const load = () =>
     api
@@ -45,7 +46,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="系统"
-        sub="环境自检、缓存参数、网卡建议和管理密码"
+        sub={pro ? "环境自检、缓存参数、网卡建议和管理密码" : "这台 NAS 能用哪些功能，以及管理密码"}
         right={
           session.gateway ? undefined : (
             <Button icon={<LogOut size={15} />} onClick={async () => { await api.logout().catch(() => {}); location.reload(); }}>
@@ -127,7 +128,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
           )}
         </Card>
 
-        <Card>
+        {pro && <Card>
           <CardTitle sub="NVMe 缓存（bcache）" right={sys.bcache.length ? <Badge t={sys.bcache.every((b) => b.tuned) ? "green" : "orange"}>{sys.bcache.every((b) => b.tuned) ? "已优化" : "可优化"}</Badge> : <Badge t="gray">未使用</Badge>}>
             缓存参数
           </CardTitle>
@@ -149,10 +150,11 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
               </Button>
             </div>
           )}
-        </Card>
+        </Card>}
       </div>
 
-      {sys.nic_warnings.length > 0 && (
+      {/* 简单模式只显示需要处理的网卡问题（巨帧之类的进阶建议留给专业模式） */}
+      {(pro ? sys.nic_warnings : sys.nic_warnings.filter((w) => w.level === "warn")).length > 0 && (
         <Card>
           <CardTitle sub="根据正在使用的 iSCSI 连接">
             <span className="inline-flex items-center gap-2">
@@ -160,7 +162,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
             </span>
           </CardTitle>
           <div className="grid gap-2.5">
-            {sys.nic_warnings.map((w) => (
+            {(pro ? sys.nic_warnings : sys.nic_warnings.filter((w) => w.level === "warn")).map((w) => (
               <div key={w.nic + w.title} className="flex gap-2.5 rounded-[14px] bg-fill px-4 py-3 text-[13px]">
                 <AlertTriangle size={16} className={w.level === "warn" ? "mt-0.5 shrink-0 text-orange" : "mt-0.5 shrink-0 text-label-3"} />
                 <div>
@@ -175,7 +177,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
 
       <div className="grid gap-3.5 @pxl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <PasswordCard />
-        {bp && <BlueprintCard bp={bp} />}
+        {pro && bp && <BlueprintCard bp={bp} />}
       </div>
     </Page>
   );
