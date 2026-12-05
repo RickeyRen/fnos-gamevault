@@ -68,7 +68,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
               <div className="mt-2 grid gap-1">
                 {sys.fnos_phantom.map((p) => (
                   <div key={p.vg + p.lv} className="text-[12.5px]">
-                    · 飞牛里显示为 <span className="font-semibold">「存储空间 {p.shown_as}」</span>（{(p.size_bytes / 1e12).toFixed(2)} TB）—— 实际是逻辑卷 {p.lv}，正被 {p.used_by} 使用
+                    · 飞牛里显示为 <span className="font-semibold">「存储空间 {p.shown_as}」</span>（{(p.size_bytes / 1e12).toFixed(2)} TB）{pro && `—— 实际是逻辑卷 ${p.lv}，正被 ${p.used_by} 使用`}
                   </div>
                 ))}
               </div>
@@ -106,7 +106,9 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
             环境自检
           </CardTitle>
           <div className="grid gap-2">
-            {feats.map(([k, f]) => (
+            {/* 普通模式：全部可用就一句话，只把缺的功能列出来 */}
+            {!pro && allOk && <div className="rounded-[12px] bg-fill px-3.5 py-2.5 text-[13px] text-label-2">GameVault 需要的功能这台 NAS 都有，不用管。</div>}
+            {feats.filter(([, f]) => pro || !f.ok).map(([k, f]) => (
               <div key={k} className="flex items-start gap-2.5 rounded-[12px] bg-fill px-3.5 py-2.5 text-[13px]">
                 {f.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-green" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-red" />}
                 <div className="min-w-0 flex-1">
@@ -116,8 +118,8 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
               </div>
             ))}
           </div>
-          {sys.storage_notes.length > 0 && <div className="mt-3 text-[12px] text-label-2">启动时：{sys.storage_notes.join("；")}</div>}
-          {sys.fnos_iscsi.present && (
+          {pro && sys.storage_notes.length > 0 && <div className="mt-3 text-[12px] text-label-2">启动时：{sys.storage_notes.join("；")}</div>}
+          {sys.fnos_iscsi.present && (pro || (sys.fnos_iscsi.sync.at && !sys.fnos_iscsi.sync.ok)) && (
             <div className="mt-3 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12.5px] leading-relaxed">
               <div className="font-semibold">与飞牛自带 iSCSI 共存</div>
               <div className="text-label-2">

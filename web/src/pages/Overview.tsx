@@ -87,7 +87,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
           </Card>
   
           <Card className="flex flex-col">
-            <CardTitle sub="过去 1 小时">今日状态</CardTitle>
+            <CardTitle sub="过去 1 小时">最近状态</CardTitle>
             <div className="flex flex-1 items-center gap-5">
               <ActivityRings rings={rings} size={150} stroke={15} />
               <div className="flex flex-col gap-3.5">

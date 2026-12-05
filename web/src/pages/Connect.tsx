@@ -142,7 +142,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
                   {speed >= 10000 ? "万兆，游戏加载接近本地固态硬盘" : speed >= 2500 ? "2.5G，比大多数机械硬盘快" : "千兆，最快约 110 MB/s，大游戏首次加载会慢一些"}
                 </span>
               ) : (
-                <span className="text-label-2">读不到网口速度（虚拟网卡或驱动不报告），不影响使用</span>
+                <span className="text-label-2">网口速度读不到（不影响使用）</span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">

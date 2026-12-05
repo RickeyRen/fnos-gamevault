@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api, session } from "../lib/api";
-import { useData } from "../lib/store";
+import { useData, useProMode } from "../lib/store";
+import { friendlyName } from "../lib/derive";
 import { useAction } from "../lib/useAction";
 import { useToast } from "../ui/overlay";
 import { AddPlayerModal } from "../ui/AddPlayer";
@@ -142,6 +143,7 @@ const SMARTSCREEN = (
 /* ---------- 页面 ---------- */
 export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, refresh } = useData();
+  const [pro] = useProMode();
   const [open, setOpen] = useState<number | null>(null);
   const [, bump] = useState(0);
   const [pwDone, setPwDone] = useState(session.passwordSet);
@@ -197,7 +199,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
       <Step
         n={3}
         title="建母盘"
-        sub={s.base ? `${s.base.display_name || s.base.name} · ${fmtBytes(s.base.logical_size_bytes)}` : "全家共用的游戏都放在这块盘上"}
+        sub={s.base ? `${pro ? s.base.display_name || s.base.name : friendlyName(s.base)} · ${fmtBytes(s.base.logical_size_bytes)}` : "全家共用的游戏都放在这块盘上"}
         state={st(1)}
         open={cur === 1}
         onToggle={() => toggle(1)}
@@ -618,6 +620,7 @@ function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }
 
 /* ---------- 完成 ---------- */
 function DoneCard({ go }: { go: (p: PageKey) => void }) {
+  const [pro] = useProMode();
   return (
     <Card className="bg-[color-mix(in_srgb,var(--green)_10%,transparent)]">
       <div className="flex flex-wrap items-start gap-4">
@@ -631,8 +634,17 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
           </div>
           <ul className="mt-2 grid gap-1 text-label-2">
             <li>· 加新电脑 / 新玩家：「总览 → 玩家 → 添加玩家」，跟着三步走。</li>
-            <li>· 建议做一次「连接」页的一键网络调优（网卡队列、TCP 缓冲），玩家读盘更快。</li>
-            <li>· 某个玩家报「磁盘错误」：先看「日志」页，再在 TA 的电脑上对游戏盘跑一次 chkdsk。</li>
+            {pro ? (
+              <>
+                <li>· 建议做一次「连接」页的一键网络调优（网卡队列、TCP 缓冲），玩家读盘更快。</li>
+                <li>· 某个玩家报「磁盘错误」：先看「日志」页，再在 TA 的电脑上对游戏盘跑一次 chkdsk。</li>
+              </>
+            ) : (
+              <>
+                <li>· 建议到「连接」页点一次「一键优化」，玩家读盘更快。</li>
+                <li>· 有玩家说游戏打不开或报磁盘错误：先看「总览」里的提醒，按提示处理；还解决不了，打开左下角「专业模式」看「日志」页。</li>
+              </>
+            )}
           </ul>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" icon={<Monitor size={15} />} onClick={() => go("overview")}>
