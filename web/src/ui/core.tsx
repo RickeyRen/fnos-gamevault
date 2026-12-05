@@ -1,4 +1,5 @@
 import { animate, motion, useMotionValue, useTransform, type HTMLMotionProps } from "motion/react";
+import { humanError } from "../lib/errors";
 import { forwardRef, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn } from "../lib/format";
 
@@ -207,7 +208,8 @@ export function LoadError({ error, onRetry }: { error: string; onRetry: () => vo
   return (
     <Card>
       <Empty title="数据没加载出来">
-        {error}
+        {humanError(error).text}
+        {humanError(error).hint && <div className="mt-1">{humanError(error).hint}</div>}
         <div className="mt-3">
           <Button size="sm" onClick={onRetry}>
             重试

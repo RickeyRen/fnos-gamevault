@@ -1,4 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { humanError } from "../lib/errors";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
@@ -69,7 +70,7 @@ export function Modal({
 }
 
 /* ---------- 通知 Toast ---------- */
-type ToastItem = { id: number; text: string; err?: boolean };
+type ToastItem = { id: number; text: string; hint?: string; err?: boolean };
 const ToastCtx = createContext<(text: string, err?: boolean) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
@@ -77,9 +78,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const push = useCallback((text: string, err = false) => {
     const id = Date.now() + Math.random();
-    setItems((s) => [...s, { id, text, err }]);
-    setTimeout(() => setItems((s) => s.filter((t) => t.id !== id)), 4200);
+    // 报错翻译成白话并附下一步；报错多留一会儿（要看完、要照着做），点一下可关掉
+    const h = err ? humanError(text) : { text, hint: undefined };
+    setItems((s) => [...s, { id, text: h.text, hint: h.hint, err }]);
+    setTimeout(() => setItems((s) => s.filter((t) => t.id !== id)), err ? 9000 : 4200);
   }, []);
+  const close = (id: number) => setItems((s) => s.filter((t) => t.id !== id));
   return (
     <ToastCtx.Provider value={push}>
       {children}
@@ -92,10 +96,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               initial={{ opacity: 0, y: -24, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1, transition: spring }}
               exit={{ opacity: 0, y: -12, scale: 0.95, transition: { duration: 0.18 } }}
-              className={cn("glass-strong pointer-events-auto flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium")}
+              onClick={() => t.err && close(t.id)}
+              title={t.err ? "点一下关闭" : undefined}
+              className={cn(
+                "glass-strong pointer-events-auto flex max-w-[min(560px,92vw)] gap-2 px-4 py-2.5 text-[13px] font-medium",
+                t.err ? "cursor-pointer items-start rounded-[18px]" : "items-center rounded-full",
+              )}
             >
-              {t.err ? <AlertTriangle size={16} className="text-red" /> : <CheckCircle2 size={16} className="text-green" />}
-              {t.text}
+              {t.err ? <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red" /> : <CheckCircle2 size={16} className="shrink-0 text-green" />}
+              <span className="min-w-0">
+                <span className="block break-words">{t.text}</span>
+                {t.hint && <span className="mt-0.5 block text-[12px] font-normal text-label-2">{t.hint}</span>}
+              </span>
             </motion.div>
           ))}
         </AnimatePresence>
