@@ -75,7 +75,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
         </Section>
 
         {/* 母盘体检 */}
-        <Section icon={<Stethoscope size={17} />} title="母盘体检" sub="NAS 上没有可靠的 chkdsk：做一份母盘副本，借一台玩家电脑用 Windows 检查，母盘本身不动">
+        <Section icon={<Stethoscope size={17} />} title="母盘体检" sub="复制一份母盘，借一台玩家电脑用 Windows 自带的磁盘检查查一遍；母盘本身不动">
           {st === "waiting" || st === "running" ? (
             <div className="grid gap-2.5 text-[13px]">
               {st === "running" ? (
@@ -109,7 +109,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
             </div>
           ) : st === "fixed" ? (
             <div className="grid gap-2.5 text-[13px]">
-              <Result tone="orange" icon={<ShieldAlert size={16} />} title="chkdsk 发现并修好了错误" sub={`修在副本上，母盘还没动 · ${c.finished_at ? fmtTime(c.finished_at) : ""}`} log={c.log} />
+              <Result tone="orange" icon={<ShieldAlert size={16} />} title="体检发现并修好了错误" sub={`修在副本上，母盘还没动 · ${c.finished_at ? fmtTime(c.finished_at) : ""}`} log={c.log} />
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="primary" disabled={busy || !!acting} onClick={() => setConfirm({ kind: "promote" })}>
                   用修好的副本替换母盘
@@ -163,7 +163,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
           {confirm?.kind === "rollback" ? (
             <p>母盘会回到 {confirm.at ? fmtTime(confirm.at) : "上次合并之前"} 的样子，所有玩家盘用它重建。</p>
           ) : (
-            <p>母盘换成 chkdsk 修好的副本，所有玩家盘用它重建。</p>
+            <p>母盘换成体检修好的副本，所有玩家盘用它重建。</p>
           )}
           <p className="rounded-[12px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-3 py-2">
             玩家盘会整块重建：<b>每个人在上次合并之后新下载、更新的游戏都会丢失</b>（存档一般在 C 盘或云端，不受影响）。所有玩家要先退出 Steam 并断开，过程中游戏盘会暂停几分钟。

@@ -506,6 +506,18 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
 }
 
 /* ---------- 访问控制：绑定电脑 + CHAP ---------- */
+/** iqn.1991-05.com.microsoft:desktop-abc → desktop-abc；其他格式原样 */
+const pcName = (iqn: string) => (iqn.includes("microsoft:") ? iqn.split("microsoft:")[1] : iqn);
+function PcLabel({ iqn, ip }: { iqn: string; ip?: string }) {
+  const [pro] = useProMode();
+  const name = pcName(iqn);
+  return (
+    <span className="min-w-0 flex-1 truncate">
+      <span className="font-semibold">{pro ? iqn : `电脑 ${name}`}</span>
+      {ip && <span className="text-label-2"> · {ip}</span>}
+    </span>
+  );
+}
 function AccessBadge({ e }: { e?: ExportInfo }) {
   if (!e) return null;
   return e.initiators.length ? (
@@ -517,6 +529,7 @@ function AccessBadge({ e }: { e?: ExportInfo }) {
 
 function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets: Target[]; exports: ExportInfo[]; onClose: () => void }) {
   const { busy, run } = useAction();
+  const [pro] = useProMode();
   const t = vol && targetOf(vol, targets);
   const e = t && exports.find((x) => x.iqn === t.iqn);
   const [list, setList] = useState<string[]>([]);
@@ -554,7 +567,7 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
             <div className="text-[12.5px] font-semibold text-label-2">正连着这块盘的电脑</div>
             {online.map((c) => (
               <div key={c.initiator_iqn} className="flex items-center gap-2 rounded-[12px] bg-fill px-3 py-2">
-                <span className="min-w-0 flex-1 truncate">{c.initiator_iqn}<span className="text-label-2"> · {c.client_ip}</span></span>
+                <PcLabel iqn={c.initiator_iqn} ip={c.client_ip} />
                 {list.includes(c.initiator_iqn) ? <Badge t="green">已绑定</Badge> : <Button size="sm" onClick={() => setList([...list, c.initiator_iqn])}>绑定这台</Button>}
               </div>
             ))}
@@ -564,21 +577,25 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
           <div className="text-[12.5px] font-semibold text-label-2">允许连接的电脑 {list.length === 0 && <span className="font-normal text-orange-ink">（空 = 任何电脑都能连）</span>}</div>
           {list.map((x) => (
             <div key={x} className="flex items-center gap-2 rounded-[12px] bg-fill px-3 py-2">
-              <span className="min-w-0 flex-1 truncate">{x}</span>
+              <PcLabel iqn={x} />
               {others.includes(x) && <Badge t="red">也绑定了别的盘</Badge>}
               <Button size="sm" variant="danger" onClick={() => setList(list.filter((y) => y !== x))}>移除</Button>
             </div>
           ))}
-          <div className="flex gap-2">
+          {/* 普通模式不让手填 IQN：电脑连上一次就会出现在上面，点「绑定这台」 */}
+          {!pro && online.length === 0 && list.length === 0 && (
+            <div className="text-[12px] text-label-2">先让那台电脑运行一次连接脚本连上，它就会出现在这里，点「绑定这台」就行。</div>
+          )}
+          {pro && <><div className="flex gap-2">
             <input className={inputCls + " flex-1"} placeholder="iqn.1991-05.com.microsoft:电脑名" value={add} onChange={(ev) => setAdd(ev.target.value.trim())} />
             <Button disabled={!add || list.includes(add)} onClick={() => { setList([...list, add]); setAdd(""); }}>添加</Button>
           </div>
-          <div className="text-[12px] text-label-2">Windows 电脑的标识在「iSCSI 发起程序 → 配置 → 发起程序名称」，一般是 iqn.1991-05.com.microsoft:电脑名。</div>
+          <div className="text-[12px] text-label-2">Windows 电脑的标识在「iSCSI 发起程序 → 配置 → 发起程序名称」，一般是 iqn.1991-05.com.microsoft:电脑名。</div></>}
         </div>
         <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
           <input type="checkbox" className="mt-0.5" disabled={list.length === 0} checked={chap && list.length > 0} onChange={(ev) => setChap(ev.target.checked)} />
           <span>
-            再加 CHAP 密码
+            再加一道连接密码（CHAP，推荐）
             <span className="block text-[12px] text-label-2">密码由 GameVault 生成并写进连接脚本。开启后已连着的电脑不受影响，但下次重连需要新脚本：保存后重新下载连接脚本，在玩家电脑上运行一次。</span>
           </span>
         </label>
@@ -620,13 +637,13 @@ function ExpandModal({ vol, exported, onClose }: { vol?: Volume; exported: boole
           <input className={inputCls} type="number" min={cur + 1} max={cap || undefined} value={size} onChange={(e) => setSize(+e.target.value)} />
         </Field>
         <div className="rounded-[12px] bg-fill px-3.5 py-2.5 text-[12.5px] leading-relaxed text-label-2">
-          精简卷扩容是瞬间完成的，不会多占空间。
+          扩容是瞬间完成的，不会多占空间。
           {exported
-            ? "这块盘已导出给玩家：扩完后在玩家电脑上重新运行一次连接脚本（会在线扩展），或在「磁盘管理」里对游戏盘点「扩展卷」。"
-            : "这块盘没有导出，GameVault 会顺手把里面的 NTFS 分区也扩满。"}
+            ? "这块盘正给玩家用：扩完后在那台电脑上重新运行一次连接脚本，Windows 里的盘就会变大。"
+            : "这块盘现在没给玩家用，GameVault 会顺手把盘里的分区也扩满。"}
           {vol?.role === "base" && " 克隆盘会在下次重建（合并或重置）时自动变成新容量。"}
           <br />
-          所有游戏盘共用同一个池子：每块盘显示的容量都可以很大，但实际写入的总量不能超过池子容量。
+          所有游戏盘共用同一块存储空间：每块盘显示的容量可以很大，但大家实际装的游戏加起来不能超过它。
         </div>
       </div>
     </Modal>
