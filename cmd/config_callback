@@ -1,6 +1,9 @@
 #!/bin/bash
-# 应用设置里填了新密码：交给服务重置（服务下次读取时生效并踢掉所有已登录会话）
+# 应用设置里填了新密码：以包用户身份交给服务重置（服务下次读取时生效并踢掉所有已登录会话）
+U="${TRIM_USERNAME:-gamevault}"
+G="$(id -g "${U}" 2>/dev/null || echo "${U}")"
 if [ -n "${wizard_reset_password:-}" ]; then
-    printf '%s' "${wizard_reset_password}" | /usr/bin/python3 "${TRIM_APPDEST}/server/lifecycle.py" set-password "${TRIM_PKGVAR}"
+    printf '%s' "${wizard_reset_password}" | setpriv --reuid="${U}" --regid="${G}" --init-groups -- \
+        /usr/bin/python3 "${TRIM_APPDEST}/server/lifecycle.py" set-password "${TRIM_PKGVAR}"
 fi
 exit 0

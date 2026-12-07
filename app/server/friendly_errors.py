@@ -22,7 +22,7 @@ RULES = [
     (r"command not found", "NAS 上缺少需要的系统工具，请确认 GameVault 安装完整"),
     (r"volume group .* not found|failed to find logical volume|dataset does not exist|no such (file|device)|"
      r"not found|does not exist", "找不到这块盘或文件，可能已经被删除或改名，刷新页面看看"),
-    (r"permission denied|operation not permitted|EACCES|EPERM", "权限不足，GameVault 需要以 root 身份运行"),
+    (r"permission denied|operation not permitted|EACCES|EPERM", "权限不足：GameVault 没有权限做这件事。如果是读取文件夹，请在飞牛应用中心给 GameVault 授权该文件夹；其他情况请在应用中心重启或重装 GameVault"),
     (r"device-mapper|dm_task|ioctl", "内核创建虚拟盘失败，重启 NAS 后通常能恢复"),
     (r"invalid argument|EINVAL", "参数不被系统接受"),
 ]

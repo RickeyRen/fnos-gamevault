@@ -1,2 +1,9 @@
 #!/bin/bash
+# 卸载完成：删掉 GameVault 装的 sudo 规则和运行目录（还有东西挂着就不删，绝不递归删除挂载点里的内容）
+rm -f /etc/sudoers.d/gamevault
+if ! grep -q " /run/gamevault/" /proc/mounts 2>/dev/null; then
+    rm -f /run/gamevault/gamevault.pid /run/gamevault/gw/app.sock
+    rmdir /run/gamevault/merge/* /run/gamevault/scan/* 2>/dev/null
+    rmdir /run/gamevault/merge /run/gamevault/scan /run/gamevault/gw /run/gamevault 2>/dev/null
+fi
 exit 0

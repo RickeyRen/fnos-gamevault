@@ -25,6 +25,7 @@ from auth import Auth
 from benchmark import BenchmarkRunner
 import client_script
 import safety
+import priv
 import friendly_errors
 import system_check
 import volume_ops
@@ -136,6 +137,10 @@ def _managed(engine: str, full_name: str):
     """只认 GameVault 列出来的游戏盘（ZFS 只列 gamevault 目录下的 zvol），防止接口被拿去删别的数据。"""
     prefix = "zfs:" if engine == "zfs" else "lvm:"
     return _find_volume(prefix + (full_name or ""))
+
+
+NO_DIR_ACCESS = ("GameVault 没有读取这个文件夹的权限。请在飞牛「应用中心 → GameVault → 设置」里给它授权这个文件夹"
+                 "（只读就够），再回来选")
 
 
 def _find_volume(volume_id: str):
@@ -874,6 +879,8 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                     if os.path.isdir(full) and not d.startswith("@") and not d.startswith("."):
                         items.append({"name": d, "path": full,
                                       "steam": os.path.isdir(os.path.join(full, "SteamLibrary", "steamapps")) or os.path.isdir(os.path.join(full, "steamapps"))})
+            except PermissionError:
+                return self._send_json({"ok": False, "error": NO_DIR_ACCESS, "parent": os.path.dirname(base)}, 403)
             except OSError as e:
                 return self._send_json({"ok": False, "error": str(e)}, 400)
             return self._send_json({"path": base, "parent": os.path.dirname(base), "dirs": items[:500],
@@ -1170,6 +1177,8 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                 real = os.path.realpath(str(pth))
                 if not re.match(r"^/vol\d+/", real) or not os.path.isdir(real):
                     return self._send_json({"ok": False, "error": f"目录不可用: {pth}"}, 400)
+                if not os.access(real, os.R_OK | os.X_OK):
+                    return self._send_json({"ok": False, "error": f"{pth}：{NO_DIR_ACCESS}"}, 403)
                 clean[str(name)[:32]] = real
             if not clean:
                 return self._send_json({"ok": False, "error": "没有要导入的目录"}, 400)
@@ -1229,7 +1238,7 @@ class GatewayHandler(GameVaultHandler):
     飞牛校验登录后原样（带前缀）转发到 ${TRIM_APPDEST}/app.sock，并附上 X-Trim-Isadmin 等头。
 
     好处：和飞牛同源（不用嵌另一个端口），域名 / HTTPS / 远程访问都能打开，也不用再登录一次。
-    这里去掉前缀后交给原来的处理逻辑；只放行飞牛管理员（GameVault 以 root 管理块设备）。"""
+    这里去掉前缀后交给原来的处理逻辑；只放行飞牛管理员（GameVault 能建删游戏盘）。"""
 
     via_gateway = True
 
@@ -1275,12 +1284,14 @@ def _start_gateway() -> Optional[GatewayServer]:
     app_dir = os.environ.get("GAMEVAULT_APP_DIR") or os.environ.get("TRIM_APPDEST") or ""
     if not app_dir or not os.path.isdir(app_dir):
         return None
-    path = os.path.join(app_dir, "app.sock")
+    # 应用目录对包用户只读时，cmd/main 会把 app.sock 做成指向 /run/gamevault/gw 的链接，并用环境变量告诉我们真实位置
+    path = os.environ.get("GAMEVAULT_GATEWAY_SOCK") or os.path.join(app_dir, "app.sock")
     try:
         if os.path.exists(path):
             os.unlink(path)
         srv = GatewayServer(path, GatewayHandler)
-        os.chmod(path, 0o660)
+        # 只给属主：飞牛网关以 root 连接，不受权限位限制；包用户的主组 AppUsers 是所有应用共用的，不能给组权限
+        os.chmod(path, 0o600)
     except OSError as e:
         print(f"统一网关 socket 启动失败：{e}", flush=True)
         return None
@@ -1300,6 +1311,9 @@ def _migrate_lvm_tags() -> None:
     for e in store.list_exports():
         if e["volume_id"].startswith("lvm:"):
             names.add(e["volume_id"][4:])
+    # 老版本（以 root 运行时）就已迁移过；包用户身份下特权助手不允许给没有标签的卷补标签
+    if not priv.IS_ROOT:
+        return
     for n in sorted(names):
         if re.match(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+$", n):
             rc, out, _ = run_cmd(["lvs", "--noheadings", "-o", "lv_tags", n], timeout=15)

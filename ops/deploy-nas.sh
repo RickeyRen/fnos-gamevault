@@ -17,11 +17,13 @@ rsync -a --exclude .git --exclude web --exclude ops --exclude __pycache__ --excl
 
 if ssh -o BatchMode=yes "$NAS" 'test -d /var/apps/gamevault/target/server'; then
   ssh -o BatchMode=yes "$NAS" 'set -e; B=/tmp/fnos-gamevault-build; A=/var/apps/gamevault; C=/usr/local/bin/appcenter-cli
-    sudo -n rsync -a --delete --exclude __pycache__ $B/app/ $A/target/
-    sudo -n rsync -a --delete $B/cmd/ $A/cmd/
+    # 程序文件归 root（和应用中心安装一致）；cmd/ 里有以 root 运行的脚本和特权助手，绝不能让别人可写
+    sudo -n rsync -a --delete --chown=root:root --exclude __pycache__ --exclude app.sock $B/app/ $A/target/
+    sudo -n rsync -a --delete --chown=root:root $B/cmd/ $A/cmd/
+    sudo -n chmod -R go-w $A/cmd $A/target
     sudo -n rsync -a --delete $B/wizard/ $A/wizard/
     sudo -n cp $B/manifest $A/manifest
-    sudo -n chmod +x $A/cmd/* $A/target/server/main.py
+    sudo -n chmod 755 $A/cmd/*
     sudo -n $C stop gamevault >/dev/null 2>&1 || true
     sudo -n $C start gamevault >/dev/null 2>&1 || true
     sleep 5; sudo -n $C status gamevault; curl -s localhost:18868/api/health; echo; rm -rf $B'

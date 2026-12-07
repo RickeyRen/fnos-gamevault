@@ -1,16 +1,109 @@
 #!/bin/bash
+# GameVault 启动 / 停止。
+#
+# 权限模型（飞牛要求网页服务不能以 root 运行）：
+#   - 这个生命周期脚本以 root 运行，只做准备工作：建运行目录、把数据目录交给包用户、
+#     装一条 sudo 规则（只允许包用户调用 cmd/gv-priv 这一个特权助手，且不带参数）；
+#   - 网页服务用 setpriv 降到包用户（$TRIM_USERNAME，默认 gamevault）运行；
+#   - 需要 root 的存储操作由服务经 sudo 交给 gv-priv 逐条执行，gv-priv 只认白名单。
+# root 在这里不读、不执行包用户能改的任何文件（日志、PID、socket 都经包用户身份写或放在 root 目录）。
 set -u
-umask 077   # 日志和数据库里有 CHAP 密码等机密，只给 root 读
+umask 077
 
+U="${TRIM_USERNAME:-gamevault}"
+G="$(id -g "${U}" 2>/dev/null || echo "${U}")"
+CMD_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+PRIV="${CMD_DIR}/gv-priv"
+SUDOERS="/etc/sudoers.d/gamevault"
+RUN_DIR="/run/gamevault"
+PID_FILE="${RUN_DIR}/gamevault.pid"
 LOG_FILE="${TRIM_PKGVAR}/gamevault.log"
-PID_FILE="${TRIM_PKGVAR}/gamevault.pid"
 PORT="18868"
 SERVER_ENTRY="${TRIM_APPDEST}/server/main.py"
 
-mkdir -p "${TRIM_PKGVAR}" "${TRIM_PKGETC:-/tmp}" 2>/dev/null || true
+as_user() {
+    setpriv --reuid="${U}" --regid="${G}" --init-groups -- "$@"
+}
 
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [gamevault] $1" >> "${LOG_FILE}"
+    printf '%s [gamevault] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" | as_user tee -a "${LOG_FILE}" >/dev/null 2>&1 || true
+}
+
+# ---------- 准备 ----------
+prepare_dirs() {
+    local d
+    for d in "${TRIM_PKGVAR}" "${TRIM_PKGETC:-${TRIM_PKGVAR}}"; do
+        mkdir -p "${d}" 2>/dev/null || true
+        # 老版本以 root 运行时写下的数据库、日志交给包用户（-R 默认不跟随软链接）
+        chown -R "${U}:${G}" "$(readlink -f "${d}")" 2>/dev/null || true
+        chmod 700 "$(readlink -f "${d}")" 2>/dev/null || true
+    done
+    install -d -m 0755 -o root -g root "${RUN_DIR}" "${RUN_DIR}/merge" "${RUN_DIR}/scan"
+    install -d -m 0700 -o "${U}" -g "${G}" "${RUN_DIR}/gw"
+    chmod 0700 "${RUN_DIR}/gw"
+}
+
+# 上次服务异常退出时留下的扫描/合并挂载：服务没在跑，这些挂载一定是残留，卸掉免得占着盘
+cleanup_stale_mounts() {
+    local m n
+    awk '$2 ~ "^/run/gamevault/(scan|merge)/[A-Za-z0-9_-]+$" {print $2}' /proc/mounts | while read -r m; do
+        umount "${m}" 2>/dev/null || umount -l "${m}" 2>/dev/null
+        rmdir "${m}" 2>/dev/null
+        log_msg "卸掉了上次残留的挂载：${m}"
+    done
+    command -v dmsetup >/dev/null 2>&1 || return 0
+    dmsetup ls 2>/dev/null | awk '$1 ~ /^gvm_/ {print $1}' | while read -r n; do
+        dmsetup remove "${n}" 2>/dev/null && log_msg "移除了上次残留的映射设备：${n}"
+    done
+}
+
+# 特权助手、cmd 目录和它们的上级目录都必须只有 root 能写，否则包用户改了助手就等于拿到 root
+lock_down_cmd() {
+    chown -R root:root "${CMD_DIR}" 2>/dev/null
+    chmod 755 "${CMD_DIR}" "${CMD_DIR}"/* 2>/dev/null
+    command -v setfacl >/dev/null 2>&1 && setfacl -R -b "${CMD_DIR}" 2>/dev/null
+    local p="${PRIV}"
+    while :; do
+        [ "$(stat -c %u "${p}")" = "0" ] || return 1
+        case "$(stat -c %A "${p}")" in ?????w????|????????w?) return 1 ;; esac
+        if command -v getfacl >/dev/null 2>&1 && getfacl -p --omit-header "${p}" 2>/dev/null | grep -Ev '^(user::|#|$)' | grep -q 'w'; then
+            # 有 ACL 写权限的条目（掩码以外的 user/group）也算不安全
+            getfacl -p --omit-header "${p}" 2>/dev/null | grep -E '^mask::' | grep -q 'w' && return 1
+        fi
+        [ "${p}" = "/" ] && break
+        p="$(dirname "${p}")"
+    done
+    return 0
+}
+
+install_sudoers() {
+    local tmp
+    tmp="$(mktemp /etc/sudoers.d/.gamevault.XXXXXX)" || return 1
+    {
+        echo "# GameVault：网页服务以 ${U} 用户运行，需要 root 的存储操作只能经这一个特权助手执行（白名单见助手源码）"
+        echo "Defaults!${PRIV} !requiretty"
+        echo "${U} ALL=(root) NOPASSWD: ${PRIV} \"\""
+    } > "${tmp}"
+    chmod 0440 "${tmp}"
+    if visudo -cqf "${tmp}" >/dev/null 2>&1; then
+        mv -f "${tmp}" "${SUDOERS}"
+        return 0
+    fi
+    rm -f "${tmp}"
+    return 1
+}
+
+# 飞牛统一网关连 ${TRIM_APPDEST}/app.sock。应用目录对包用户只读时，把它做成指向运行目录的链接
+gateway_socket() {
+    if as_user test -w "${TRIM_APPDEST}"; then
+        export GAMEVAULT_GATEWAY_SOCK="${TRIM_APPDEST}/app.sock"
+    else
+        export GAMEVAULT_GATEWAY_SOCK="${RUN_DIR}/gw/app.sock"
+        if [ "$(readlink "${TRIM_APPDEST}/app.sock" 2>/dev/null)" != "${GAMEVAULT_GATEWAY_SOCK}" ]; then
+            rm -f "${TRIM_APPDEST}/app.sock"
+            ln -s "${GAMEVAULT_GATEWAY_SOCK}" "${TRIM_APPDEST}/app.sock"
+        fi
+    fi
 }
 
 is_running() {
@@ -29,16 +122,31 @@ start_process() {
         log_msg "Already running."
         return 0
     fi
-    log_msg "Starting GameVault server on port ${PORT}..."
+    prepare_dirs
+    cleanup_stale_mounts
+    if lock_down_cmd && install_sudoers; then
+        log_msg "特权助手已就绪：${PRIV}"
+    else
+        rm -f "${SUDOERS}"
+        log_msg "特权助手目录权限不安全或 sudo 规则校验失败，已不安装 sudo 规则；建卷、导出等操作会不可用"
+        echo "GameVault 的特权助手权限检查没通过，存储操作不可用。请在应用中心重新安装 GameVault。" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+    fi
+    gateway_socket
+    log_msg "Starting GameVault server on port ${PORT} as ${U}..."
     export GAMEVAULT_PORT="${PORT}"
     export GAMEVAULT_DATA_DIR="${TRIM_PKGVAR}"
     export GAMEVAULT_CONF_DIR="${TRIM_PKGETC:-${TRIM_PKGVAR}}"
     export GAMEVAULT_APP_DIR="${TRIM_APPDEST}"
+    export GAMEVAULT_PRIV="${PRIV}"
+    export HOME="${TRIM_PKGVAR}"
     export PYTHONUNBUFFERED=1
-    nohup /usr/bin/python3 "${SERVER_ENTRY}" >> "${LOG_FILE}" 2>&1 < /dev/null &
+    # 日志重定向在降权之后做：root 不碰包用户目录里的文件
+    nohup setpriv --reuid="${U}" --regid="${G}" --init-groups -- \
+        /bin/sh -c 'umask 077; exec /usr/bin/python3 "$0" >> "$1" 2>&1 < /dev/null' "${SERVER_ENTRY}" "${LOG_FILE}" \
+        >/dev/null 2>&1 < /dev/null &
     local pid=$!
     printf "%s\n" "${pid}" > "${PID_FILE}"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+    for _ in $(seq 1 20); do
         if kill -0 "${pid}" 2>/dev/null && ss -tln 2>/dev/null | grep -q ":${PORT} "; then
             log_msg "Started successfully (PID=${pid})."
             return 0
@@ -50,6 +158,7 @@ start_process() {
         return 0
     fi
     log_msg "Failed to start."
+    echo "GameVault 启动失败：请在应用日志里查看原因（常见是 ${PORT} 端口被占用）。" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
     return 1
 }
 
@@ -71,6 +180,17 @@ stop_process() {
             fi
         fi
         rm -f "${PID_FILE}"
+    fi
+    # 老版本的 PID 文件在数据目录里（root 进程），升级时也要停掉
+    local old="${TRIM_PKGVAR}/gamevault.pid"
+    if [ -f "${old}" ] && [ ! -L "${old}" ]; then
+        local op
+        op=$(head -n 1 "${old}" | tr -d '[:space:]')
+        if [ -n "${op}" ] && [ "$(stat -c %u "/proc/${op}" 2>/dev/null)" = "0" ] && grep -q "gamevault/server/main.py" "/proc/${op}/cmdline" 2>/dev/null; then
+            kill -TERM "${op}" 2>/dev/null || true
+            sleep 2
+        fi
+        rm -f "${old}"
     fi
     return 0
 }

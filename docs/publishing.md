@@ -92,15 +92,17 @@ fnpack cert status
 | 应用名、简介、更新说明 | `manifest` 的 `display_name`、`desc`、`changelog` | 简介要讲清楚它做什么、需要什么环境 |
 | 审核说明 | 提交时填写，不对外展示 | 见下面的模板 |
 
-**审核说明模板**（GameVault 需要 root，审核时最好主动说明；开发者中心限 **500 字**，提交时需精简）：
+**审核说明模板**（要主动讲清权限模型；开发者中心限 **500 字**，提交时需精简）：
 
 ```
 GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户选择的 ZFS 存储空间（或 LVM 精简池）中创建块设备，
 通过 Linux 内核 iSCSI（LIO）导出给用户绑定的电脑。
 
-需要 root 的原因：创建/克隆 zvol 或 LVM 精简卷、写 /sys/kernel/config/target 配置 iSCSI、用 ntfs-3g 挂载 NTFS 合并游戏，
-这些操作没有非 root 的替代方案。应用只操作自己创建的游戏盘（ZFS 上带 org.gamevault:managed 属性、
-LVM 上带 gamevault 标签），不修改飞牛系统文件；与飞牛自带 iSCSI 共存的方式是调用飞牛自己的 targetcli saveconfig。
+权限：网页服务以包用户 gamevault 运行。config/privilege 的 run-as=root 只用于 cmd/main 生命周期脚本，
+它建好运行目录、装一条 sudo 规则（只允许包用户不带参数地调用 cmd/gv-priv）后，用 setpriv 降到包用户启动服务。
+创建/克隆 zvol 或 LVM 精简卷、写 /sys/kernel/config/target 配置 iSCSI、用 ntfs-3g 挂载 NTFS 这些包用户做不了的操作，
+由服务经 sudo 交给 cmd/gv-priv 逐条执行：助手不常驻、不监听端口，只认白名单命令，并校验目标是 GameVault 自己的游戏盘
+（ZFS 上带 org.gamevault:managed 属性、LVM 上带 gamevault 标签）。不修改飞牛系统文件；与飞牛自带 iSCSI 共存的方式是调用飞牛自己的 targetcli saveconfig。
 
 测试方法：安装后从飞牛桌面打开 GameVault（经飞牛统一网关，只对管理员开放；也可以访问 http://<NAS IP>:18868 用安装时设的密码登录），
 按「开始使用」向导建母盘，下载连接脚本在一台 Windows 10/11 上运行即可。
@@ -115,13 +117,13 @@ LVM 上带 gamevault 标签），不修改飞牛系统文件；与飞牛自带 i
 2. 填写材料和审核说明 → 提交审核。审核期间内容不能修改，结果会发邮件通知。
 3. **审核通过后先自动进入官方内测通道**，之后还要自己点「发布上线」，所有用户才能在应用中心看到。审核期间可以「撤销审核」。
 
-**2.6.0 提交时直接粘贴的审核说明**（499 字，已含新增的联网说明）：
+**2.7.0 提交时直接粘贴的审核说明**（491 字）。2.5.0 因「Web 页面进程以 root 运行」被拒，2.7.0 改成包用户运行 + 特权助手：
 
 ```
-功能：把一份游戏共享给家里多台 Windows 电脑。在用户选的 ZFS 存储空间或 LVM 精简池里建块设备（母盘 + 每位玩家的克隆盘），用内核 iSCSI（LIO）导出给绑定的电脑，玩家新装的游戏可定时合并回母盘。
-需要 root：建 / 克隆 zvol 或精简卷、写 /sys/kernel/config/target 配置 iSCSI、用 ntfs-3g 挂载 NTFS 合并游戏，没有非 root 替代方案。只操作自己建的卷（ZFS 属性 org.gamevault:managed、LVM 标签 gamevault），不改系统文件；与飞牛 iSCSI 共存时调用飞牛的 targetcli saveconfig。
-验证：从飞牛桌面打开，按「开始使用」向导建母盘，下载连接脚本在 Windows 10/11 上运行。
-隐私：不收集数据。合并时按 AppID 向 api.steamcmd.net 查询 Steam 公开的组件信息（请求只含 AppID），浏览器按 AppID 从 Steam CDN 加载封面。源码：github.com/RickeyRen/fnos-gamevault
+功能：把一份游戏共享给家里多台 Windows 电脑。在用户选的 ZFS 存储空间或 LVM 精简池里建块设备（母盘和玩家克隆盘），用内核 iSCSI 导出给绑定的电脑。
+权限（2.7.0 按《应用权限》整改）：网页服务以包用户 gamevault 运行，不再用 root。run-as=root 只给 cmd/main 生命周期脚本：建运行目录、装一条 sudo 规则，再用 setpriv 降到包用户启动服务。建 / 克隆卷、写 iSCSI configfs、挂载 NTFS 这些包用户做不了的操作，由服务经 sudo 调用 cmd/gv-priv 逐条执行：它不常驻、不监听，只认白名单命令，只碰自己建的卷（ZFS 属性 org.gamevault:managed、LVM 标签 gamevault）。
+验证：从飞牛桌面打开，按向导建母盘，下载连接脚本在 Windows 上运行。
+隐私：不收集数据；合并时按 AppID 查 api.steamcmd.net，浏览器从 Steam CDN 加载封面。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
 ### 3.5 审核要点（摘自《应用上架审核与管理规则》）
@@ -132,14 +134,14 @@ LVM 上带 gamevault 标签），不修改飞牛系统文件；与飞牛自带 i
 - 不得通过替换安装包、远程动态加载、热更新等方式规避审核：所有代码都必须在提交的包里。
 - 不得冒充他人或宣称未经证实的官方合作。
 
-> **关于 root**：官方权限文档写着「普通应用运行时不建议使用 Root 模式」「只有没有更窄方案时才请求 Root」。上架规则没有明令禁止 root 应用，但审核时可能被问到。GameVault 的块设备和 iSCSI 管理确实离不开 root，所以要在审核说明里讲清楚原因和操作范围（见上面的模板）。如果被要求收窄权限，可以考虑把网页服务降权运行、只让一个小的特权助手进程执行建盘 / 导出命令。
+> **关于 root**：2.5.0 因「Web 页面进程以 root 运行」被拒。飞牛常见问题写着「配置 run-as=root，或 Web 服务、后台监听进程长期以 root 运行的应用不能上架」，而《应用权限》文档给出的正确做法是 root 生命周期脚本做完特权准备后用 runuser 把服务降到包用户。2.7.0 起照后者做：网页服务以包用户运行，特权操作只经 `cmd/gv-priv` 白名单执行（见 SECURITY.md）。`run-as=root` 仍然保留，因为装 sudo 规则、锁定助手目录必须在 root 生命周期脚本里做；审核说明里要讲清这一点。
 
 ## 4. 第三方应用源（FnDepot）
 
 不想等审核、又想让用户在应用中心里一键安装和更新，可以建一个第三方源仓库：
 
 - 新建一个**公开**的 GitHub 仓库，根目录放索引文件 `fnpack.json`，每个应用一个目录，里面放 `ICON.PNG`（256×256）、`README.md`、`Preview/`（预览图，最多 8 张）。
-- `fnpack.json` 里每个版本填 `download_url`（推荐直接指向本项目 GitHub Release 里的 `.fpk`）、`sha256`、`size`、`platform`（`all` / `x86` / `arm`）、`run_as`（GameVault 填 `root`）、`categories` 等。目录名、`fnpack.json` 的键和 fpk 里 `manifest` 的 `appname` 必须一致（都是 `gamevault`）。
+- `fnpack.json` 里每个版本填 `download_url`（推荐直接指向本项目 GitHub Release 里的 `.fpk`）、`sha256`、`size`、`platform`（`all` / `x86` / `arm`）、`run_as`（GameVault 填 `root`：只有生命周期脚本以 root 运行，服务本身降到包用户）、`categories` 等。目录名、`fnpack.json` 的键和 fpk 里 `manifest` 的 `appname` 必须一致（都是 `gamevault`）。
 - 用户添加方法：飞牛「应用中心 → 外部应用源」，填仓库地址。
 
 字段格式以社区规范为准，可以参考 [j353719624/fnos-depot](https://github.com/j353719624/fnos-depot) 的说明和校验脚本。

@@ -14,7 +14,7 @@ const RULES: { re: RegExp; text?: string; hint: string }[] = [
   { re: /device or resource busy|target is busy|\bin use\b|EBUSY/i, hint: "这块盘正在被使用：先让玩家退出游戏并关机，或等合并 / 扫描结束后再试" },
   { re: /no space left|insufficient free space|not enough space|ENOSPC/i, hint: "存储空间不够了：清理不玩的游戏后再试" },
   { re: /timed? ?out|超时/i, hint: "NAS 可能比较忙，稍等一会儿再试" },
-  { re: /permission denied|operation not permitted|EACCES|EPERM/i, hint: "权限不足：GameVault 需要以 root 身份运行，可以在飞牛应用中心里重装一次" },
+  { re: /permission denied|operation not permitted|EACCES|EPERM/i, hint: "权限不足：如果是读取文件夹，请在飞牛应用中心给 GameVault 授权该文件夹；其他情况请在应用中心重启或重装 GameVault" },
   { re: /read-only file system|EROFS/i, hint: "存储变成只读了，通常是空间写满或硬盘出错：到「总览」看提醒" },
   { re: /input\/output error|EIO/i, hint: "读写硬盘出错，可能有硬盘出问题了：打开「专业模式」看「硬盘」页" },
 ];

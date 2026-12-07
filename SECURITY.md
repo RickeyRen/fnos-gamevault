@@ -1,6 +1,6 @@
 # 安全策略 / Security Policy
 
-GameVault 以 root 身份运行在 NAS 上，能创建、重建和删除块设备。安全问题请**不要**发公开 Issue。
+GameVault 能在 NAS 上创建、重建和删除块设备。安全问题请**不要**发公开 Issue。
 
 ## 如何报告
 
@@ -15,7 +15,10 @@ GameVault 以 root 身份运行在 NAS 上，能创建、重建和删除块设�
 ## 设计上的安全边界
 
 - 管理网页只设计给**可信局域网**使用，走 HTTP。不要把 18868 端口暴露到公网；远程管理请用 VPN。
-- **从飞牛桌面打开**时走飞牛统一网关（`/app/gamevault`）：飞牛先校验登录，入口只对管理员开放，再经本机 unix socket（`app.sock`，权限 660，只有 root 能连）转发；GameVault 只信任从这个 socket 进来的 `X-Trim-Isadmin` 头，非管理员返回 403。18868 端口上的请求不看这些头，照常要求 GameVault 自己的登录。经网关进来的飞牛管理员可以不输旧密码直接设置 / 修改 GameVault 的管理密码（和在「应用中心 → 设置」里重置等价）；通过 18868 端口修改仍须提供当前密码。
+- **从飞牛桌面打开**时走飞牛统一网关（`/app/gamevault`）：飞牛先校验登录，入口只对管理员开放，再经本机 unix socket（`app.sock`，权限 600、所在目录 700，只有包用户和 root 能连）转发；GameVault 只信任从这个 socket 进来的 `X-Trim-Isadmin` 头，非管理员返回 403。18868 端口上的请求不看这些头，照常要求 GameVault 自己的登录。经网关进来的飞牛管理员可以不输旧密码直接设置 / 修改 GameVault 的管理密码（和在「应用中心 → 设置」里重置等价）；通过 18868 端口修改仍须提供当前密码。
+- **权限分离（2.7.0 起）**：网页服务以包用户 `gamevault` 运行。`cmd/main`（root 生命周期脚本）只做准备：建 `/run/gamevault`、把数据目录交给包用户、确认 `cmd/` 及其上级目录只有 root 能写、装一条 sudo 规则（`gamevault ALL=(root) NOPASSWD: <应用目录>/cmd/gv-priv ""`，只能不带参数调用），然后用 `setpriv` 降权启动服务。root 不读、不执行任何包用户能改的文件。
+- **特权助手 `cmd/gv-priv`**：每次调用只执行一条请求（从标准输入读 JSON），不常驻、不监听。命令按白名单逐个校验参数（如 `lvremove` 只允许删带 `gamevault` / `gamevault_aux` 标签的卷，`zfs destroy` 只允许带 `org.gamevault:managed=yes` 的数据集，`dmsetup` 只建删 `gv*_` 名字的映射且只能指向自己的盘，`mount` 只能挂到 `/run/gamevault/{merge,scan}/` 下且必须带 `nosuid,nodev,noexec` 和调用者的 uid），configfs 只能写 GameVault 前缀的 iSCSI 目标；不在白名单里的一律以退出码 126 拒绝。包用户自己就能做的事（rsync、du、`zfs list` 等）不经助手。
+- 合并时 NTFS 以包用户身份挂载，复制游戏、改 Steam 清单都不需要 root。
 - 除健康检查、登录和配对接口外，所有接口都需要登录；密码用 PBKDF2-SHA256 加盐哈希保存，会话令牌只保存哈希。
 - 登录失败按来源 IP 限流（5 分钟 8 次）。
 - 写操作只接受本页面发出的 JSON 请求（校验 `Content-Type` 和 `Origin`），防止飞牛上其他网页发起跨站请求。

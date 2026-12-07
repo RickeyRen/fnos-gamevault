@@ -13,6 +13,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import priv
 from storage_engine import run_cmd
 
 
@@ -154,8 +155,8 @@ class _Sizer:
 
     def __enter__(self) -> "_Sizer":
         try:
-            os.makedirs(self.mnt, exist_ok=True)
-            rc, _, _ = run_cmd(["ntfs-3g", "-o", "ro,nosuid,nodev,noexec", self.loop_dev, self.mnt], timeout=30)
+            priv.mnt_mkdir(self.mnt)
+            rc, _, _ = run_cmd(["ntfs-3g", "-o", "ro,nosuid,nodev,noexec" + priv.owner_opts(), self.loop_dev, self.mnt], timeout=30)
             self.mounted = rc == 0
         except OSError:
             self.mounted = False
@@ -175,10 +176,7 @@ class _Sizer:
     def __exit__(self, *exc) -> None:
         if self.mounted:
             run_cmd(["umount", self.mnt], timeout=30)
-        try:
-            os.rmdir(self.mnt)
-        except OSError:
-            pass
+        priv.mnt_rmdir(self.mnt)
 
 
 def _display_name(raw: str, plat: str) -> str:

@@ -1,0 +1,778 @@
+#!/usr/bin/python3 -I
+# -*- coding: utf-8 -*-
+"""GameVault 特权助手（以 root 运行，只能经 sudo 调用）。
+
+GameVault 的网页服务以包用户 gamevault 运行，不是 root。建卷、快照、iSCSI 导出、挂载 NTFS 这类
+必须 root 的操作，由网页服务通过 `sudo -n /var/apps/gamevault/cmd/gv-priv` 逐条交给这里执行：
+
+  - 放在 root 所有、包用户不可写的 cmd/ 目录，只用 Python 标准库；
+  - 从标准输入读一个 JSON 请求，执行一条就退出：不常驻、不监听任何端口；
+  - 只接受下面白名单里的命令和参数形态，所有修改都限定在 GameVault 自己的对象上：
+      LVM   带 gamevault / gamevault_aux 标签的逻辑卷
+      ZFS   org.gamevault:managed=yes 的数据集（<存储空间>/gamevault 下面）
+      iSCSI iqn.2026-12.local.gamevault: 前缀的目标、iblock_90/gv_* 后备存储
+      挂载  只挂到 /run/gamevault/{merge,scan}/<名字>，必须带 nosuid,nodev,noexec
+  - 只读查询（lvs、smartctl 等）照常放行。
+
+被拒绝的请求返回 rc=126，err 以「gv-priv 拒绝」开头。
+"""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+LVM_TAGS = ("gamevault", "gamevault_aux")
+ZFS_PROP = "org.gamevault:managed"
+IQN_PREFIX = "iqn.2026-12.local.gamevault:"
+CFS_ISCSI = "/sys/kernel/config/target/iscsi"
+CFS_CORE = "/sys/kernel/config/target/core"
+HBA = CFS_CORE + "/iblock_90"
+RUN_ROOT = "/run/gamevault"
+MNT_RE = re.compile(r"^/run/gamevault/(merge|scan)/[A-Za-z0-9_.-]{1,120}$")
+DM_NAME_RE = re.compile(r"^gv[a-z]*_[A-Za-z0-9_]{1,120}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")
+DS_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]*(/[A-Za-z0-9_][A-Za-z0-9_.:-]*)*$")
+SNAP_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.:-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.:-]*)*)@([A-Za-z0-9_][A-Za-z0-9_.:-]*)$")
+SIZE_RE = re.compile(r"^\d{1,6}[GT]$")
+GUID_RE = re.compile(r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
+FNOS_TARGETCLI = "/usr/local/apps/@appcenter/trim.iscsi/server/targetcli"
+FNOS_SAVEFILE = "/var/apps/trim.iscsi/etc/target_saveconfig.json"
+TARGETCLI_LOCK = "/var/run/targetcli.lock"
+FNOS_COMMENT_SQL = "select uuid, coalesce(comment,'') from mount"
+SYSCTL_KEYS = {"net.core.rmem_max", "net.core.wmem_max", "net.ipv4.tcp_rmem", "net.ipv4.tcp_wmem",
+               "net.core.default_qdisc", "net.ipv4.tcp_congestion_control"}
+MODULES = {"iscsi_target_mod", "target_core_mod", "target_core_iblock", "bcache"}
+
+
+class Deny(Exception):
+    pass
+
+
+def deny(msg):
+    raise Deny(msg)
+
+
+def _env():
+    return {"PATH": PATH, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+
+
+def _q(argv, timeout=30):
+    """内部查询（不经白名单），只用于校验。"""
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=_env())
+        return p.returncode, p.stdout
+    except Exception:  # noqa: BLE001
+        return 1, ""
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+# ---------------- 归属判断 ----------------
+def lv_tags(ref):
+    """ref 为 vg/lv；返回标签集合（不存在返回 None）。"""
+    if not re.match(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+$", ref or ""):
+        return None
+    rc, out = _q(["lvs", "--noheadings", "-o", "lv_tags", ref])
+    if rc != 0:
+        return None
+    return {t for t in out.strip().split(",") if t}
+
+
+def lv_managed(ref):
+    t = lv_tags(ref)
+    return bool(t) and bool(t & set(LVM_TAGS))
+
+
+def lv_segtype(ref):
+    rc, out = _q(["lvs", "--noheadings", "-o", "segtype", ref])
+    return out.strip() if rc == 0 else ""
+
+
+def zfs_managed(ds):
+    ds = (ds or "").split("@", 1)[0]
+    if not DS_RE.match(ds):
+        return False
+    rc, out = _q(["zfs", "get", "-H", "-o", "value", ZFS_PROP, ds])
+    return rc == 0 and out.strip() == "yes"
+
+
+def _lvm_managed_devs():
+    rc, out = _q(["lvs", "--noheadings", "--separator", "|", "-o", "lv_tags,lv_kernel_major,lv_kernel_minor"])
+    res = set()
+    for line in out.splitlines() if rc == 0 else []:
+        p = [x.strip() for x in line.split("|")]
+        if len(p) == 3 and set(p[0].split(",")) & set(LVM_TAGS) and p[1].lstrip("-").isdigit():
+            res.add(f"{p[1]}:{p[2]}")
+    return res
+
+
+def _zvol_dataset(real):
+    for root, _dirs, files in os.walk("/dev/zvol"):
+        for f in files:
+            p = os.path.join(root, f)
+            if os.path.realpath(p) == real:
+                return p[len("/dev/zvol/"):]
+    return ""
+
+
+def dev_managed(path, depth=0):
+    """块设备是不是 GameVault 的游戏盘（或我们自己建的 gv* 映射 / 建在游戏盘上的 loop）。"""
+    if not isinstance(path, str) or not path.startswith("/dev/") or ".." in path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISBLK(st.st_mode):
+        return False
+    real = os.path.realpath(path)
+    base = os.path.basename(real)
+    if base.startswith("dm-"):
+        if DM_NAME_RE.match(_read(f"/sys/block/{base}/dm/name")):
+            return True
+        return f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}" in _lvm_managed_devs()
+    if base.startswith("zd"):
+        ds = _zvol_dataset(real)
+        return bool(ds) and zfs_managed(ds)
+    if base.startswith("loop") and depth == 0:
+        return dev_managed(_read(f"/sys/block/{base}/loop/backing_file"), 1)
+    return False
+
+
+def need_dev(path):
+    if not dev_managed(path):
+        deny(f"不是 GameVault 的游戏盘：{path}")
+    return path
+
+
+def need_mnt(path, must_exist=True, mounted=None):
+    """mounted=False：挂载前，目录必须是 root 的空挂载点；mounted=True：卸载/fstrim，必须已挂载
+    （挂上 NTFS 后挂载点的属主会显示成包用户，所以只认上级目录是 root 且只有 root 能写）。"""
+    if not isinstance(path, str) or not MNT_RE.match(path):
+        deny(f"挂载点不在 {RUN_ROOT} 下：{path}")
+    if must_exist:
+        try:
+            pst = os.lstat(os.path.dirname(path))
+            st = os.lstat(path)
+        except OSError:
+            deny(f"挂载点不存在：{path}")
+        if (stat.S_ISLNK(pst.st_mode) or pst.st_uid != 0 or pst.st_mode & 0o022
+                or stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode)):
+            deny(f"挂载点不对：{path}")
+        is_mnt = os.path.ismount(path)
+        if mounted is False and (is_mnt or st.st_uid != 0):
+            deny(f"挂载点已被占用：{path}")
+        if mounted is True and not is_mnt:
+            deny(f"没有挂载：{path}")
+    return path
+
+
+def need_lv(ref):
+    if not lv_managed(ref):
+        deny(f"不是 GameVault 的逻辑卷：{ref}")
+    return ref
+
+
+def need_ds(ds):
+    if not zfs_managed(ds):
+        deny(f"不是 GameVault 的 ZFS 数据集：{ds}")
+    return ds
+
+
+def parent(ds):
+    return ds.rsplit("/", 1)[0] if "/" in ds else ""
+
+
+# ---------------- 命令白名单 ----------------
+def _plain(args):
+    for a in args:
+        if not isinstance(a, str) or "\n" in a or "\0" in a:
+            deny("参数格式不对")
+
+
+def c_lvm_report(a):
+    # lvs / vgs / pvs：只读报表；禁止换配置
+    for x in a[1:]:
+        if x.startswith("--config") or x.startswith("--profile") or x.startswith("--commandprofile"):
+            deny("lvm 报表不允许改配置")
+
+
+def c_lvcreate(a):
+    r = a[1:]
+    # 精简母盘：-V <n>G -T vg/pool -n NAME --addtag gamevault
+    if len(r) == 8 and r[0] == "-V" and SIZE_RE.match(r[1]) and r[2] == "-T" and r[4] == "-n" and NAME_RE.match(r[5]) \
+            and r[6] == "--addtag" and r[7] == "gamevault":
+        if lv_segtype(r[3]) != "thin-pool":
+            deny("只能在精简池里建母盘")
+        return
+    # 快照：-s -n NAME --addtag TAG SRC
+    if len(r) == 6 and r[0] == "-s" and r[1] == "-n" and NAME_RE.match(r[2]) and r[3] == "--addtag" and r[4] in LVM_TAGS:
+        need_lv(r[5])
+        return
+    deny("lvcreate 参数不在白名单")
+
+
+def c_lvremove(a):
+    r = a[1:]
+    if len(r) == 2 and r[0] in ("-f", "-y"):
+        need_lv(r[1].removeprefix("/dev/"))
+        return
+    deny("lvremove 参数不在白名单")
+
+
+def c_lvchange(a):
+    r = a[1:]
+    tgt = r[-1] if r else ""
+    shapes = (["-ay", "-K"], ["-ay"], ["-an"], ["--setactivationskip", "n"])
+    if r[:-1] in shapes:
+        need_lv(tgt)
+        return
+    if len(r) == 3 and r[0] in ("--addtag", "--deltag") and r[1] in LVM_TAGS:
+        need_lv(tgt)
+        return
+    if r[:-1] == ["-Z", "y"] and lv_segtype(tgt) == "thin-pool":
+        return
+    deny("lvchange 参数不在白名单")
+
+
+def c_lvrename(a):
+    r = a[1:]
+    if len(r) == 3 and NAME_RE.match(r[0]) and NAME_RE.match(r[2]):
+        need_lv(f"{r[0]}/{r[1]}")
+        if lv_tags(f"{r[0]}/{r[2]}") is not None:
+            deny("目标名字已存在")
+        return
+    deny("lvrename 参数不在白名单")
+
+
+def c_lvextend(a):
+    r = a[1:]
+    if len(r) == 3 and r[0] == "-L" and SIZE_RE.match(r[1]):
+        need_lv(r[2])
+        return
+    deny("lvextend 参数不在白名单")
+
+
+def c_vgchange(a):
+    if a[1:3] == ["-ay", "-K"] and len(a) == 4 and NAME_RE.match(a[3]):
+        return
+    deny("vgchange 参数不在白名单")
+
+
+def c_pvscan(a):
+    if a[1:] != ["--cache"]:
+        deny("pvscan 参数不在白名单")
+
+
+ZFS_CREATE_OPTS = {"volblocksize", "dedup", "sync", "compression", "com.sun:auto-snapshot"}
+
+
+def _zfs_opts(r, allowed, extra=None):
+    """解析 -o k=v 序列，返回剩余参数。"""
+    rest, i = [], 0
+    while i < len(r):
+        if r[i] == "-o" and i + 1 < len(r):
+            k, _, v = r[i + 1].partition("=")
+            if not (k in allowed or (extra and (k, v) in extra)) or not re.match(r"^[A-Za-z0-9.:_-]+$", v):
+                deny(f"zfs 选项不允许：{r[i + 1]}")
+            i += 2
+        else:
+            rest.append(r[i])
+            i += 1
+    return rest
+
+
+def c_zfs(a):
+    sub, r = (a[1] if len(a) > 1 else ""), a[2:]
+    if sub in ("list", "get"):
+        return
+    if sub == "create":
+        extra = {("mountpoint", "none"), ("canmount", "off"), (ZFS_PROP, "yes")}
+        rest = _zfs_opts(r, ZFS_CREATE_OPTS, extra)
+        flags = [x for x in rest if x.startswith("-")]
+        tgt = rest[-1] if rest else ""
+        if not DS_RE.match(tgt):
+            deny("数据集名字不对")
+        if flags == [] and tgt.endswith("/gamevault") and f"{ZFS_PROP}=yes" in r and tgt.count("/") == 1:
+            return  # <池>/gamevault 父数据集
+        if flags[:2] == ["-s", "-V"] and len(rest) == 4 and SIZE_RE.match(rest[2]):
+            need_ds(parent(tgt))
+            return
+        deny("zfs create 参数不在白名单")
+    if sub == "snapshot" and len(r) == 1 and SNAP_RE.match(r[0]):
+        need_ds(r[0])
+        return
+    if sub == "clone":
+        rest = _zfs_opts(r, {"dedup", "sync", "com.sun:auto-snapshot"})
+        if len(rest) == 2 and SNAP_RE.match(rest[0]) and DS_RE.match(rest[1]):
+            need_ds(rest[0])
+            need_ds(parent(rest[1]))
+            return
+        deny("zfs clone 参数不在白名单")
+    if sub == "destroy":
+        r2 = r[1:] if r[:1] == ["-r"] else r
+        if len(r2) == 1 and (DS_RE.match(r2[0]) or SNAP_RE.match(r2[0])):
+            need_ds(r2[0])
+            return
+        deny("zfs destroy 参数不在白名单")
+    if sub == "promote" and len(r) == 1 and DS_RE.match(r[0]):
+        need_ds(r[0])
+        return
+    if sub == "rename" and len(r) == 2 and DS_RE.match(r[0]) and DS_RE.match(r[1]):
+        need_ds(r[0])
+        need_ds(parent(r[1]))
+        return
+    if sub == "set" and len(r) == 2 and DS_RE.match(r[1]):
+        k, _, v = r[0].partition("=")
+        ok = (k == "dedup" and v == "off") or (k == "sync" and v in ("disabled", "standard", "always")) \
+            or (k == "volsize" and SIZE_RE.match(v))
+        if ok:
+            need_ds(r[1])
+            return
+    deny(f"zfs {sub} 参数不在白名单")
+
+
+def c_zpool(a):
+    if a[1:2] != ["list"]:
+        deny("zpool 只允许 list")
+
+
+def c_dmsetup(a):
+    r = a[1:]
+    if r[:1] == ["remove"] and len(r) == 2 and DM_NAME_RE.match(r[1]):
+        return
+    if r[:1] == ["info"]:
+        return
+    if r[:1] == ["create"] and len(r) in (4, 5) and DM_NAME_RE.match(r[1]):
+        rest = r[2:]
+        if rest[0] == "--readonly":
+            rest = rest[1:]
+        m = re.match(r"^0 (\d+) linear (/dev/[A-Za-z0-9_./-]+) (\d+)$", rest[1] if len(rest) == 2 else "")
+        if rest[0] == "--table" and m:
+            need_dev(m.group(2))
+            return
+    deny("dmsetup 参数不在白名单")
+
+
+def _one_dev(r, allowed_words=(), allowed_re=None):
+    """参数里恰好一个 /dev/ 设备且是游戏盘，其余参数都在白名单里。"""
+    devs = [x for x in r if x.startswith("/dev/")]
+    if len(devs) != 1:
+        deny("必须且只能指定一块盘")
+    need_dev(devs[0])
+    for x in r:
+        if x in devs or x in allowed_words or (allowed_re and re.match(allowed_re, x)):
+            continue
+        deny(f"参数不允许：{x}")
+
+
+def c_sfdisk(a):
+    _one_dev(a[1:], ("-J", "--relocate", "gpt-bak-std", "--no-reread", "-N", "--disk-id", "--part-uuid",
+                     "--quiet", "--wipe", "always"), r"^(\d{1,3}|[0-9A-Fa-f-]{36})$")
+
+
+def c_fdisk(a):
+    if a[1:2] != ["-l"]:
+        deny("fdisk 只允许 -l")
+    _one_dev(a[1:], ("-l",))
+
+
+def c_blockdev(a):
+    _one_dev(a[1:], ("--rereadpt",))
+
+
+def c_ntfsresize(a):
+    _one_dev(a[1:], ("-n", "-f"))
+
+
+def c_mkntfs(a):
+    r = a[1:]
+    if r[-1:] and r[-1].startswith("/dev/"):
+        need_dev(r[-1])
+    else:
+        deny("mkntfs 最后要是设备")
+    i = 0
+    flags = {"-Q", "-F", "-q"}
+    valued = {"-L", "-c", "-s", "-p", "-H", "-S"}
+    while i < len(r) - 1:
+        if r[i] in flags:
+            i += 1
+        elif r[i] in valued and i + 1 < len(r) - 1:
+            if r[i] != "-L" and not r[i + 1].isdigit():
+                deny("mkntfs 数值参数不对")
+            i += 2
+        else:
+            deny(f"mkntfs 参数不允许：{r[i]}")
+
+
+def c_ntfslabel(a):
+    r = a[1:]
+    if len(r) == 3 and r[0] == "-f":
+        need_dev(r[1])
+        return
+    deny("ntfslabel 参数不在白名单")
+
+
+def c_ntfs_read(a):
+    # ntfsls -f -l DEV -p PATH / ntfscat -f DEV PATH / ntfsinfo -m -f DEV / ntfs-3g.probe --readonly DEV
+    devs = [x for x in a[1:] if x.startswith("/dev/")]
+    if len(devs) != 1:
+        deny("必须且只能指定一块盘")
+    need_dev(devs[0])
+    if a[0] == "ntfs-3g.probe" and "--readonly" not in a:
+        deny("只允许只读探测")
+
+
+def c_losetup(a):
+    r = a[1:]
+    if len(r) == 2 and r[0] == "-d" and re.match(r"^/dev/loop\d+$", r[1]):
+        need_dev(r[1])
+        return
+    if len(r) == 6 and r[:4] == ["-f", "--show", "-r", "-o"] and r[4].isdigit():
+        need_dev(r[5])
+        return
+    deny("losetup 参数不在白名单（只允许只读）")
+
+
+def _opts_ok(opts, need_ro):
+    toks = opts.split(",")
+    allowed = {"rw", "ro", "big_writes", "noatime", "nosuid", "nodev", "noexec"}
+    sudo_uid, sudo_gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
+    for t in toks:
+        k, _, v = t.partition("=")
+        if t in allowed:
+            continue
+        if k == "uid" and v == sudo_uid:
+            continue
+        if k == "gid" and v.isdigit():
+            continue
+        if k in ("umask", "dmask", "fmask") and re.match(r"^0?[0-7]{3}$", v):
+            continue
+        deny(f"挂载选项不允许：{t}")
+    for t in ("nosuid", "nodev", "noexec"):
+        if t not in toks:
+            deny("挂载必须带 nosuid,nodev,noexec")
+    if need_ro and "ro" not in toks:
+        deny("只允许只读挂载")
+
+
+def c_mount(a):
+    r = a[1:]
+    if len(r) == 6 and r[0] == "-t" and r[1] == "ntfs-3g" and r[2] == "-o":
+        _opts_ok(r[3], False)
+        need_dev(r[4])
+        need_mnt(r[5], mounted=False)
+        return
+    deny("mount 参数不在白名单")
+
+
+def c_ntfs3g(a):
+    r = a[1:]
+    if len(r) == 4 and r[0] == "-o":
+        _opts_ok(r[1], True)
+        need_dev(r[2])
+        need_mnt(r[3], mounted=False)
+        return
+    deny("ntfs-3g 参数不在白名单")
+
+
+def c_umount(a):
+    if len(a) == 2:
+        need_mnt(a[1], mounted=True)
+        return
+    deny("umount 参数不在白名单")
+
+
+def c_fstrim(a):
+    if len(a) == 3 and a[1] == "-v":
+        need_mnt(a[2], mounted=True)
+        return
+    deny("fstrim 参数不在白名单")
+
+
+def c_du(a):
+    if len(a) == 3 and a[1] == "-sb" and os.path.realpath(a[2]).startswith(RUN_ROOT + "/"):
+        return
+    deny("du 只允许统计挂载点里的目录")
+
+
+def c_fixed(*shapes):
+    def check(a):
+        if a[1:] not in [list(s) for s in shapes]:
+            deny(f"{a[0]} 参数不在白名单")
+    return check
+
+
+def c_udevadm(a):
+    if len(a) == 4 and a[1:3] == ["settle", "-t"] and a[3].isdigit():
+        return
+    deny("udevadm 只允许 settle")
+
+
+def c_modprobe(a):
+    if len(a) == 2 and a[1] in MODULES:
+        return
+    deny("modprobe 模块不在白名单")
+
+
+def c_sysctl(a):
+    if len(a) == 3 and a[1] == "-n":
+        return
+    if len(a) == 3 and a[1] == "-w":
+        k, _, v = a[2].partition("=")
+        if k in SYSCTL_KEYS and re.match(r"^[a-z0-9 ]{1,64}$", v):
+            return
+    deny("sysctl 参数不在白名单")
+
+
+def c_ethtool(a):
+    r = a[1:]
+    if len(r) == 2 and r[0] == "-g":
+        return
+    if len(r) == 6 and r[0] == "-G" and re.match(r"^[A-Za-z0-9._-]+$", r[1]) and os.path.isdir(f"/sys/class/net/{r[1]}") \
+            and r[2] == "rx" and r[3].isdigit() and r[4] == "tx" and r[5].isdigit():
+        return
+    deny("ethtool 参数不在白名单")
+
+
+def c_smartctl(a):
+    if len(a) == 5 and a[1:4] == ["-H", "-A", "-j"] and re.match(r"^/dev/(sd[a-z]{1,2}|nvme\d+(n\d+)?)$", a[4]):
+        return
+    deny("smartctl 参数不在白名单")
+
+
+def c_runuser(a):
+    if a[1:] == ["-u", "postgres", "--", "psql", "-d", "trim", "-AtF", "\t", "-c", FNOS_COMMENT_SQL]:
+        return
+    deny("runuser 只允许读飞牛存储空间备注")
+
+
+def c_fio(a):
+    r = a[1:]
+    if "--readonly" not in r:
+        deny("fio 只允许只读测速")
+    files = [x for x in r if x.startswith("--filename=")]
+    if len(files) != 1:
+        deny("fio 必须指定一块盘")
+    need_dev(files[0].split("=", 1)[1])
+    for x in r:
+        k = x.split("=", 1)[0]
+        if k not in ("--name", "--filename", "--rw", "--bs", "--iodepth", "--numjobs", "--ioengine", "--direct",
+                     "--runtime", "--time_based", "--readonly", "--size", "--output-format"):
+            deny(f"fio 参数不允许：{x}")
+        if k == "--rw" and x.split("=", 1)[1] not in ("read", "randread"):
+            deny("fio 只允许读")
+
+
+CHECKS = {
+    "lvs": c_lvm_report, "vgs": c_lvm_report, "pvs": c_lvm_report,
+    "lvcreate": c_lvcreate, "lvremove": c_lvremove, "lvchange": c_lvchange, "lvrename": c_lvrename,
+    "lvextend": c_lvextend, "vgchange": c_vgchange, "pvscan": c_pvscan,
+    "zfs": c_zfs, "zpool": c_zpool, "dmsetup": c_dmsetup,
+    "sfdisk": c_sfdisk, "fdisk": c_fdisk, "blockdev": c_blockdev, "ntfsresize": c_ntfsresize, "mkntfs": c_mkntfs,
+    "ntfslabel": c_ntfslabel, "ntfsls": c_ntfs_read, "ntfscat": c_ntfs_read, "ntfsinfo": c_ntfs_read,
+    "ntfs-3g.probe": c_ntfs_read, "losetup": c_losetup, "mount": c_mount, "ntfs-3g": c_ntfs3g,
+    "umount": c_umount, "fstrim": c_fstrim, "du": c_du, "sync": c_fixed(()),
+    "udevadm": c_udevadm, "modprobe": c_modprobe, "sysctl": c_sysctl, "ethtool": c_ethtool,
+    "smartctl": c_smartctl, "blkid": c_fixed(("-t", "TYPE=bcache", "-o", "device")),
+    "systemctl": c_fixed(("is-active", "iscsimgr_service")), "runuser": c_runuser, "fio": c_fio,
+    "ss": c_fixed(("-tnH",)),
+}
+
+
+def op_exec(req):
+    argv = req.get("argv")
+    if not isinstance(argv, list) or not argv:
+        deny("缺少命令")
+    _plain(argv)
+    name = argv[0]
+    if "/" in name or name not in CHECKS:
+        deny(f"命令不在白名单：{name}")
+    CHECKS[name](argv)
+    exe = shutil.which(name, path=PATH)
+    if not exe:
+        return {"rc": 127, "out": "", "err": f"command not found: {name}"}
+    timeout = req.get("timeout") or 30
+    if not isinstance(timeout, (int, float)) or timeout <= 0:
+        timeout = 30
+    inp = req.get("input")
+    if inp is not None and (not isinstance(inp, str) or len(inp) > 4096 or name not in ("sfdisk", "ntfsresize")):
+        deny("只有 sfdisk / ntfsresize 可以带输入")
+    try:
+        p = subprocess.run([exe] + argv[1:], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           timeout=min(float(timeout), 12 * 3600), env=_env(), input=inp,
+                           stdin=None if inp is not None else subprocess.DEVNULL)
+        return {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
+    except subprocess.TimeoutExpired:
+        return {"rc": 124, "out": "", "err": "timeout: " + " ".join(argv)}
+
+
+# ---------------- configfs / sysfs / 挂载点 ----------------
+def _cfs_ok(path):
+    p = os.path.normpath(path or "")
+    if p != path or ".." in p.split("/"):
+        return False
+    if p in (CFS_ISCSI, HBA):
+        return True
+    if p.startswith(CFS_ISCSI + "/"):
+        first = p[len(CFS_ISCSI) + 1:].split("/", 1)[0]
+        return first.startswith(IQN_PREFIX) and re.match(r"^[A-Za-z0-9.:_-]+$", first) is not None
+    if p.startswith(HBA + "/"):
+        return p[len(HBA) + 1:].split("/", 1)[0].startswith("gv_")
+    return False
+
+
+class _LioLock:
+    def __enter__(self):
+        self.f = None
+        try:
+            self.f = open(TARGETCLI_LOCK, "a+")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+        except OSError:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        if self.f:
+            self.f.close()
+
+
+def op_cfs(req):
+    act, path = req.get("act"), req.get("path")
+    if not _cfs_ok(path):
+        deny(f"configfs 路径不在 GameVault 范围内：{path}")
+    with _LioLock():
+        if act == "mkdir":
+            os.makedirs(path, exist_ok=True)
+        elif act == "rmdir":
+            os.rmdir(path)
+        elif act == "unlink":
+            if not os.path.islink(path):
+                deny("只能删除链接")
+            os.unlink(path)
+        elif act == "symlink":
+            src = req.get("target")
+            if not _cfs_ok(src):
+                deny("链接目标不在 GameVault 范围内")
+            os.symlink(src, path)
+        elif act == "write":
+            val = req.get("value")
+            if not isinstance(val, str) or len(val) > 512 or "\0" in val:
+                deny("写入内容不对")
+            leaf = os.path.basename(path)
+            if leaf == "control":
+                m = re.match(r"^udev_path=(/dev/\S+)\n?$", val)
+                if not m:
+                    deny("control 只允许写 udev_path")
+                need_dev(m.group(1))
+            if leaf == "udev_path":
+                need_dev(val.strip())
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(val)
+        else:
+            deny("未知 configfs 操作")
+    return {"ok": True}
+
+
+def op_sysfs(req):
+    path, val = req.get("path", ""), req.get("value", "")
+    if not isinstance(val, str):
+        deny("写入内容不对")
+    if path == "/sys/fs/bcache/register_quiet":
+        if not re.match(r"^/dev/[A-Za-z0-9_/-]+$", val) or not stat.S_ISBLK(os.stat(val).st_mode):
+            deny("只能注册块设备")
+    elif not re.match(r"^/sys/block/bcache\d+/bcache/(cache_mode|sequential_cutoff|writeback_percent)$", path) \
+            or not re.match(r"^[a-z0-9]{1,16}\n?$", val):
+        deny("sysfs 写入不在白名单")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(val)
+    return {"ok": True}
+
+
+def _ensure_root_dir(p):
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        os.mkdir(p, 0o755)
+        st = os.lstat(p)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        deny(f"{p} 不是目录")
+    if st.st_uid != 0:
+        os.chown(p, 0, 0)
+    os.chmod(p, 0o755)
+
+
+def op_mnt(req):
+    act, path = req.get("act"), req.get("path")
+    need_mnt(path, must_exist=False)
+    _ensure_root_dir(RUN_ROOT)
+    _ensure_root_dir(os.path.dirname(path))
+    if act == "mkdir":
+        if not os.path.ismount(path):
+            _ensure_root_dir(path)
+    elif act == "rmdir":
+        if os.path.ismount(path):
+            deny("还挂着，不能删")
+        try:
+            os.rmdir(path)
+        except FileNotFoundError:
+            pass
+    else:
+        deny("未知挂载点操作")
+    return {"ok": True}
+
+
+def op_fnos_save(_req):
+    """把当前 LIO 配置写回飞牛 iSCSI 的配置文件（第一次先备份原文件）。"""
+    if not os.path.exists(FNOS_TARGETCLI):
+        return {"rc": 127, "out": "", "err": "没有飞牛 iSCSI"}
+    bak = FNOS_SAVEFILE + ".before-gamevault"
+    if os.path.exists(FNOS_SAVEFILE) and not os.path.exists(bak):
+        shutil.copy2(FNOS_SAVEFILE, bak)
+    try:
+        p = subprocess.run([FNOS_TARGETCLI, "saveconfig", FNOS_SAVEFILE], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, timeout=60, env=_env(), stdin=subprocess.DEVNULL)
+        return {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
+    except subprocess.TimeoutExpired:
+        return {"rc": 124, "out": "", "err": "timeout: targetcli saveconfig"}
+
+
+OPS = {"exec": op_exec, "cfs": op_cfs, "sysfs": op_sysfs, "mnt": op_mnt, "fnos_save": op_fnos_save,
+       "ping": lambda _r: {"ok": True, "uid": os.geteuid()}}
+
+
+def main():
+    try:
+        req = json.loads(sys.stdin.read(1 << 20) or "{}")
+        if not isinstance(req, dict):
+            raise ValueError
+    except ValueError:
+        print(json.dumps({"rc": 126, "out": "", "err": "gv-priv 拒绝：请求不是 JSON"}))
+        return 2
+    try:
+        fn = OPS.get(req.get("op"))
+        if not fn:
+            deny(f"未知操作：{req.get('op')}")
+        res = fn(req)
+    except Deny as e:
+        res = {"rc": 126, "out": "", "err": f"gv-priv 拒绝：{e}", "ok": False, "error": f"gv-priv 拒绝：{e}"}
+    except OSError as e:
+        res = {"rc": 1, "out": "", "err": str(e), "ok": False, "error": str(e)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

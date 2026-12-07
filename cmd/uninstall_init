@@ -1,7 +1,11 @@
 #!/bin/bash
 # 卸载前（程序文件还在）：按向导选择移除 iSCSI 导出。默认移除——卸载后没人再维护它们。
 # 命令行卸载没有向导变量时不动导出（升级重装走这条路，玩家不掉线）。
+# 以包用户身份运行，导出经特权助手撤销（sudo 规则在 uninstall_callback 里才删）。
+U="${TRIM_USERNAME:-gamevault}"
+G="$(id -g "${U}" 2>/dev/null || echo "${U}")"
 if [ "${wizard_remove_exports:-}" = "true" ]; then
-    /usr/bin/python3 "${TRIM_APPDEST}/server/lifecycle.py" unexport-all >> "${TRIM_PKGVAR}/gamevault.log" 2>&1 || true
+    GAMEVAULT_PRIV="$(cd "$(dirname "$0")" && pwd -P)/gv-priv" setpriv --reuid="${U}" --regid="${G}" --init-groups -- \
+        /bin/sh -c 'exec /usr/bin/python3 "$0" unexport-all >> "$1" 2>&1' "${TRIM_APPDEST}/server/lifecycle.py" "${TRIM_PKGVAR}/gamevault.log" || true
 fi
 exit 0

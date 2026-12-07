@@ -24,6 +24,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+import priv
 from storage_engine import run_cmd
 
 MNT_ROOT = "/run/gamevault/merge"
@@ -213,8 +214,9 @@ class Mounted:
             raise RuntimeError(f"{self.name}: 找不到 NTFS 分区（盘还没在 Windows 里格式化？）")
         self.map = "gvm_" + re.sub(r"[^A-Za-z0-9_]", "_", self.name)
         mdev = dm_map(self.dev, self.map, part, ro=not self.rw)
-        os.makedirs(self.path, exist_ok=True)
-        opts = ("rw,big_writes" if self.rw else "ro") + ",noatime,nosuid,nodev,noexec"
+        priv.mnt_mkdir(self.path)
+        # 以包用户身份挂载（uid/gid），合并时的复制、改 acf 都不需要 root
+        opts = ("rw,big_writes" if self.rw else "ro") + ",noatime,nosuid,nodev,noexec" + priv.owner_opts()
         rc, _, err = run_cmd(["mount", "-t", "ntfs-3g", "-o", opts, mdev, self.path], timeout=60)
         if rc != 0:
             dm_remove(self.map)
@@ -236,7 +238,7 @@ class Mounted:
         if self.map:
             dm_remove(self.map)
         try:
-            os.rmdir(self.path)
+            priv.mnt_rmdir(self.path)
         except OSError:
             pass
 
@@ -549,7 +551,8 @@ class MergeRunner:
             for e in saved_exports:
                 self.d["unexport"](e["iqn"])
                 self._log(f"已暂停导出 {e['name']}")
-            os.makedirs(MNT_ROOT, exist_ok=True)
+            if priv.IS_ROOT:
+                os.makedirs(MNT_ROOT, exist_ok=True)
 
             self._preflight([base] if importing else [base, *clones])
             self._set("给母盘留还原点（合并出问题时可以整体退回）", 0.035)

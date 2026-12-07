@@ -9,8 +9,13 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import priv
+
 
 def run_cmd(args: List[str], timeout: int = 12, input_text: Optional[str] = None) -> Tuple[int, str, str]:
+    # 网页服务以包用户运行：要 root 的命令交给特权助手（cmd/gv-priv，白名单校验后执行）
+    if not priv.local_ok(args):
+        return priv.run(args, timeout, input_text)
     env = os.environ.copy()
     env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + env.get("PATH", "")
     try:

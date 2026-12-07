@@ -8,7 +8,7 @@
 
 在 NAS 上装一次游戏，家里每台电脑各拿到一块「自己的」游戏盘，硬盘只占一份。
 
-[![version](https://img.shields.io/badge/version-2.6.0-0a84ff)](manifest)
+[![version](https://img.shields.io/badge/version-2.7.0-0a84ff)](manifest)
 [![fnOS](https://img.shields.io/badge/飞牛-fnOS%201.2%2B-ff9f0a)](https://www.fnnas.com/)
 [![license](https://img.shields.io/badge/license-MIT-30d158)](LICENSE)
 [![python](https://img.shields.io/badge/后端-Python%20标准库-5e5ce6)](app/server)
@@ -149,9 +149,11 @@
 </details>
 
 <details>
-<summary><b>为什么需要 root 权限？</b></summary>
+<summary><b>GameVault 需要 root 权限吗？</b></summary>
 
-创建 / 克隆块设备、配置内核 iSCSI、挂载 NTFS 合并游戏都必须 root。为此管理网页需要登录，所有写操作只接受本页面发出的请求，详见 [SECURITY.md](SECURITY.md)。请只在可信局域网使用，不要把 18868 端口映射到公网。
+网页服务以独立的包用户 `gamevault` 运行，不是 root。创建 / 克隆块设备、配置内核 iSCSI、挂载 NTFS 这几件事必须 root，服务会把它们交给一个很小的特权助手（`cmd/gv-priv`）逐条执行：助手只认白名单命令，只碰 GameVault 自己建的游戏盘。管理网页需要登录，所有写操作只接受本页面发出的请求，详见 [SECURITY.md](SECURITY.md)。
+
+从备份目录导入游戏时，GameVault 需要读取那个文件夹：在飞牛「应用中心 → GameVault → 设置」里给它授权该文件夹（只读就够）。请只在可信局域网使用，不要把 18868 端口映射到公网。
 </details>
 
 ## 开发
@@ -203,4 +205,4 @@ Highlights:
 - **Live metrics**.
 - **Coexistence** with fnOS's own ZFS storage spaces and iSCSI service.
 
-GameVault runs as root and speaks plain HTTP, so use it on a trusted LAN only. MIT licensed.
+GameVault's web service runs as an unprivileged package user (root-only storage operations go through a small whitelisted helper), and it speaks plain HTTP, so use it on a trusted LAN only. MIT licensed.

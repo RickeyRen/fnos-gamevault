@@ -11,6 +11,7 @@ import threading
 import time
 from typing import Any, Dict, List
 
+import priv
 from storage_engine import _read_text, run_cmd
 
 
@@ -226,8 +227,7 @@ class IscsiManager:
 
     @staticmethod
     def _w(path: str, val: str) -> None:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(val + "\n")
+        priv.write(path, val + "\n")
 
     @classmethod
     def iqn_for(cls, name: str) -> str:
@@ -264,7 +264,7 @@ class IscsiManager:
         bdir = os.path.join(hba, bs)
         tdir = os.path.join(CONFIGFS_ISCSI, iqn, "tpgt_1")
         try:
-            os.makedirs(bdir, exist_ok=True)
+            priv.makedirs(bdir)
             if _read_text(os.path.join(bdir, "enable"), "0") != "1":
                 self._w(os.path.join(bdir, "control"), f"udev_path={device_path}")
                 self._w(os.path.join(bdir, "udev_path"), device_path)
@@ -275,14 +275,14 @@ class IscsiManager:
                     self._w(os.path.join(bdir, "attrib", k), v)
                 except OSError:
                     pass
-            os.makedirs(tdir, exist_ok=True)
+            priv.makedirs(tdir)
             lun = os.path.join(tdir, "lun", "lun_0")
-            os.makedirs(lun, exist_ok=True)
+            priv.makedirs(lun)
             link = os.path.join(lun, bs)
             if not any(os.path.islink(os.path.join(lun, c)) for c in os.listdir(lun)):
-                os.symlink(bdir, link)
+                priv.symlink(bdir, link)
             np = os.path.join(tdir, "np", portal)
-            os.makedirs(np, exist_ok=True)
+            priv.makedirs(np)
             self._w(os.path.join(tdir, "attrib", "demo_mode_write_protect"), "0")
             for k, v in self.LIO_PARAMS.items():
                 try:
@@ -332,17 +332,16 @@ class IscsiManager:
                 adir = os.path.join(acls, ini)
                 if ".." in ini or os.path.dirname(os.path.normpath(adir)) != os.path.normpath(acls):
                     return f"电脑标识不合法：{ini}"
-                os.makedirs(adir, exist_ok=True)
+                priv.makedirs(adir)
                 ml = os.path.join(adir, "lun_0")
                 if not os.path.isdir(ml):
-                    os.makedirs(ml, exist_ok=True)
+                    priv.makedirs(ml)
                 if not any(os.path.islink(os.path.join(ml, c)) for c in os.listdir(ml)):
-                    os.symlink(lun_src, os.path.join(ml, "lun_0"))
+                    priv.symlink(lun_src, os.path.join(ml, "lun_0"))
                 for k in ("userid", "password"):
                     try:
                         # 不能带换行：内核会把换行当成用户名 / 密码的一部分，CHAP 就永远对不上
-                        with open(os.path.join(adir, "auth", k), "w", encoding="utf-8") as f:
-                            f.write((access.get("chap_user") if k == "userid" else access.get("chap_pass")) or "")
+                        priv.write(os.path.join(adir, "auth", k), (access.get("chap_user") if k == "userid" else access.get("chap_pass")) or "")
                     except OSError:
                         pass
             self._w(os.path.join(attrib, "authentication"), "1" if chap else "0")
@@ -362,9 +361,9 @@ class IscsiManager:
                     for ml in glob.glob(os.path.join(adir, "lun_*")):
                         for c in os.listdir(ml):
                             if os.path.islink(os.path.join(ml, c)):
-                                os.unlink(os.path.join(ml, c))
-                        os.rmdir(ml)
-                    os.rmdir(adir)
+                                priv.unlink(os.path.join(ml, c))
+                        priv.rmdir(ml)
+                    priv.rmdir(adir)
                 except OSError as e:
                     return f"解除绑定 {ini} 失败（可能对方还连着）：{e}"
         return ""
@@ -427,11 +426,14 @@ class IscsiManager:
             return {"ok": True, "skipped": True}
         try:
             IscsiManager._dirty = False
-            bak = FNOS_SAVEFILE + ".before-gamevault"
-            if os.path.exists(FNOS_SAVEFILE) and not os.path.exists(bak):
-                shutil.copy2(FNOS_SAVEFILE, bak)
             # 注意：不能在外面再拿 targetcli.lock，targetcli 自己会拿，否则互等卡死
-            rc, out, err = run_cmd([FNOS_TARGETCLI, "saveconfig", FNOS_SAVEFILE], timeout=60)
+            if priv.IS_ROOT:
+                bak = FNOS_SAVEFILE + ".before-gamevault"
+                if os.path.exists(FNOS_SAVEFILE) and not os.path.exists(bak):
+                    shutil.copy2(FNOS_SAVEFILE, bak)
+                rc, out, err = run_cmd([FNOS_TARGETCLI, "saveconfig", FNOS_SAVEFILE], timeout=60)
+            else:
+                rc, out, err = priv.fnos_save()
             ok = rc == 0 and "saved" in (out + err).lower()
             if not ok:
                 IscsiManager._dirty = True
@@ -468,7 +470,7 @@ class IscsiManager:
             return True
         run_cmd(["modprobe", "iscsi_target_mod"], timeout=15)
         try:
-            os.makedirs(CONFIGFS_ISCSI, exist_ok=True)
+            priv.makedirs(CONFIGFS_ISCSI)
         except OSError:
             return False
         return os.path.isdir(CONFIGFS_ISCSI)
@@ -524,23 +526,23 @@ class IscsiManager:
                     for ml in glob.glob(os.path.join(acl, "lun_*")):
                         for c in os.listdir(ml):
                             if os.path.islink(os.path.join(ml, c)):
-                                os.unlink(os.path.join(ml, c))
-                        os.rmdir(ml)
-                    os.rmdir(acl)
+                                priv.unlink(os.path.join(ml, c))
+                        priv.rmdir(ml)
+                    priv.rmdir(acl)
                 for lun in glob.glob(os.path.join(tpg, "lun", "lun_*")):
                     for c in os.listdir(lun):
                         cp = os.path.join(lun, c)
                         if os.path.islink(cp):
                             backstores.append(os.path.realpath(cp))
-                            os.unlink(cp)
-                    os.rmdir(lun)
+                            priv.unlink(cp)
+                    priv.rmdir(lun)
                 for np in glob.glob(os.path.join(tpg, "np", "*")):
-                    os.rmdir(np)
-                os.rmdir(tpg)
-            os.rmdir(root)
+                    priv.rmdir(np)
+                priv.rmdir(tpg)
+            priv.rmdir(root)
             for b in backstores:
                 if os.path.basename(b).startswith("gv_") and os.path.isdir(b):
-                    os.rmdir(b)
+                    priv.rmdir(b)
         except OSError as e:
             return {"ok": False, "error": f"删除失败: {e}"}
         self._sweep_backstores()
@@ -551,7 +553,7 @@ class IscsiManager:
         """以前中途失败留下的孤立后端会一直占着盘（删卷时报 in use）。还被 LUN 用着的后端内核不让删，自动跳过。"""
         for b in glob.glob(os.path.join(CONFIGFS_CORE, "iblock_90", "gv_*")):
             try:
-                os.rmdir(b)
+                priv.rmdir(b)
             except OSError:
                 pass
 
@@ -640,8 +642,7 @@ class IscsiManager:
                 ):
                     fpath = os.path.join(pdir, k)
                     try:
-                        with open(fpath, "w", encoding="utf-8") as f:
-                            f.write(v + "\n")
+                        priv.write(fpath, v + "\n")
                         results.append({"item": f"LIO {iqn.split(':')[-1]} {k}={v}", "ok": True, "msg": "已写入（客户端重连后生效）"})
                     except Exception as e:
                         results.append({"item": f"LIO {iqn.split(':')[-1]} {k}={v}", "ok": False, "msg": str(e)})
@@ -671,8 +672,7 @@ class IscsiManager:
                 mode = payload.get("bcache_mode")
                 if mode in ("writeback", "writethrough", "writearound"):
                     try:
-                        with open(f"{bdir}/cache_mode", "w", encoding="utf-8") as f:
-                            f.write(mode + "\n")
+                        priv.sysfs_write(f"{bdir}/cache_mode", mode + "\n")
                         results.append({"item": f"{bdev} cache_mode={mode}", "ok": True, "msg": "已切换"})
                     except Exception as e:
                         results.append({"item": f"{bdev} cache_mode={mode}", "ok": False, "msg": str(e)})
@@ -682,15 +682,13 @@ class IscsiManager:
                     cutoff = None
                 if cutoff is not None:
                     try:
-                        with open(f"{bdir}/sequential_cutoff", "w", encoding="utf-8") as f:
-                            f.write(str(cutoff) + "\n")
+                        priv.sysfs_write(f"{bdir}/sequential_cutoff", str(cutoff) + "\n")
                         results.append({"item": f"{bdev} sequential_cutoff={cutoff}", "ok": True, "msg": "已更新"})
                     except Exception as e:
                         results.append({"item": f"{bdev} sequential_cutoff={cutoff}", "ok": False, "msg": str(e)})
                 if payload.get("bcache_flush"):
                     try:
-                        with open(f"{bdir}/writeback_percent", "w", encoding="utf-8") as f:
-                            f.write("0\n")
+                        priv.sysfs_write(f"{bdir}/writeback_percent", "0\n")
                         results.append({"item": f"{bdev} Flush 脏缓存", "ok": True, "msg": "已触发全速回写（writeback_percent=0）"})
                     except Exception as e:
                         results.append({"item": f"{bdev} Flush 脏缓存", "ok": False, "msg": str(e)})

@@ -10,6 +10,7 @@ import os
 import shutil
 from typing import Any, Dict, List
 
+import priv
 from storage_engine import GV_LVM_TAG, _read_text, run_cmd
 
 TOOLS = {
@@ -70,8 +71,7 @@ def activate_storage() -> List[str]:
         run_cmd(["modprobe", "bcache"], timeout=10)
         for d in devs:
             try:
-                with open("/sys/fs/bcache/register_quiet", "w") as f:
-                    f.write(os.path.realpath(d))
+                priv.sysfs_write("/sys/fs/bcache/register_quiet", os.path.realpath(d))
             except OSError:
                 pass
         notes.append(f"已注册 {len(devs)} 个 bcache 设备")
