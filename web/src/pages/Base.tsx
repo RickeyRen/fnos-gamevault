@@ -49,7 +49,9 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
 
   if (!info) return loadErr ? <LoadError error={loadErr} onRetry={load} /> : <Skeleton className="h-[60vh] rounded-[26px]" />;
   const clones = info.topology.clones ?? [];
-  const blocked = info.online.length > 0;
+  // 玩家电脑开着不再挡住合并（读快照）；只有母盘连着电脑时不能合并
+  const blocked = !!info.base_online;
+  const livePlayers = info.online.map((x) => x.split("（")[0]);
 
   const run = async (force = false) => {
     setStarting(true);
@@ -77,11 +79,11 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
       setScanning(false);
     }
   };
-  const setSchedule = async (enabled: boolean, hour: number) => {
+  const setSchedule = async (enabled: boolean, hour: number, update_idle?: boolean) => {
     try {
-      const r = await api.mergeSchedule({ enabled, hour });
+      const r = await api.mergeSchedule({ enabled, hour, update_idle });
       if (r.ok === false) throw new Error(r.error || "保存失败");
-      toast(enabled ? `每天 ${String(hour).padStart(2, "0")}:00 自动合并` : "已关闭自动合并");
+      toast(update_idle !== undefined ? (update_idle ? "常开的电脑会在夜里空闲时更新" : "常开的电脑只在关机后更新") : enabled ? `每天 ${String(hour).padStart(2, "0")}:00 自动合并` : "已关闭自动合并");
     } catch (e) {
       toast(`自动合并设置没保存：${(e as Error).message}`, true);
     }
@@ -117,14 +119,27 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
             <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="flex items-start gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-5 py-4 text-[13px]">
               <ShieldAlert size={18} className="mt-0.5 shrink-0 text-orange" />
               <div>
-                <b>现在不能合并：{info.online.map((x) => x.split("（")[0]).join("、")} 的电脑还连着游戏盘。</b>
+                <b>现在不能合并：母盘还连着一台电脑（装游戏用的那台）。</b>
                 <div className="mt-1 text-label-2">
-                  合并时要暂时收回所有人的游戏盘，所以得等大家都关机或断开。最省事的办法：保持「每天自动合并」打开，夜里大家关机后会自动完成。
-                  急着现在合并：请对方退出游戏和 Steam，然后关机。
+                  合并要往母盘里写。请在那台电脑上退出 Steam，再运行母盘的断开脚本（「开始使用 → 往母盘里装游戏」里有），断开后就能合并。
                 </div>
               </div>
             </motion.div>
           )}
+
+          {!blocked && !running && livePlayers.length > 0 && (
+            <div className="flex items-start gap-3 rounded-[20px] bg-fill px-5 py-4 text-[13px]">
+              <Clock size={18} className="mt-0.5 shrink-0 text-accent" />
+              <div>
+                <b>{livePlayers.join("、")} 的电脑开着，合并照常进行，不会打断 TA。</b>
+                <div className="mt-1 text-label-2">
+                  TA 新装的游戏一样会并进母盘给别人玩；TA 自己的游戏盘等电脑关机后再更新（常开的电脑会在夜里空闲时自动更新），到时就能看到别人新装的游戏。
+                </div>
+              </div>
+            </div>
+          )}
+
+          <PendingCard pending={info.pending ?? []} idleMin={info.idle_min_required ?? 30} disabled={running} onStarted={load} />
 
           <div className="grid gap-3.5 @pxl:grid-cols-[1fr_340px]">
             <FlowCard base={info.topology.base ?? ""} clones={clones} running={running} progress={info.state.progress} />
@@ -206,12 +221,92 @@ function MergeConfirm({ info }: { info: MergeInfo }) {
         <p>扫描没发现新游戏：这次合并只会把每个人的游戏盘重置成和母盘一样，通常不需要。</p>
       )}
       <ul className="grid gap-1.5 rounded-[14px] bg-fill px-4 py-3">
-        <li>· 合并期间所有人的游戏盘会暂时收回，<b>这段时间不能玩游戏</b>，完成后自动恢复。</li>
+        {info.online.length > 0 ? (
+          <li>· 电脑开着的人（{info.online.map((x) => x.split("（")[0]).join("、")}）<b>不受影响</b>：只读取 TA 新装的游戏，TA 的游戏盘之后再更新。其他人的游戏盘会暂时收回，完成后自动恢复。</li>
+        ) : (
+          <li>· 合并期间所有人的游戏盘会暂时收回，<b>这段时间不能玩游戏</b>，完成后自动恢复。</li>
+        )}
         <li>· 每个人自己装好的游戏会收进母盘，不会丢。</li>
         <li className="text-orange-ink">· <b>还没下载完的游戏会丢失</b>，合并后要在 Steam 里重新下载。</li>
         <li>· 合并前会自动给母盘留还原点，出问题可以在本页「母盘安全」里退回。</li>
       </ul>
     </div>
+  );
+}
+
+/* ---------- 待更新的玩家盘：合并时电脑开着，自己的盘还没换上新母盘 ---------- */
+function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNullable<MergeInfo["pending"]>; idleMin: number; disabled: boolean; onStarted: () => void }) {
+  const toast = useToast();
+  const [ask, setAsk] = useState<(typeof pending)[number] | null>(null);
+  const [busy, setBusy] = useState("");
+  if (!pending.length) return null;
+  const go = async (p: (typeof pending)[number]) => {
+    setBusy(p.volume_id);
+    try {
+      const r = await api.mergeUpdatePlayer(p.volume_id);
+      if (!r.ok) throw new Error(r.error);
+      toast(`开始更新 ${p.owner} 的游戏盘`);
+      setAsk(null);
+      onStarted();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <Card>
+      <CardTitle sub="合并时这些人的电脑开着：TA 们新装的游戏已经并进母盘，但 TA 们自己的游戏盘还没更新，暂时看不到别人新装的游戏">
+        等待更新的游戏盘
+      </CardTitle>
+      <div className="grid gap-2">
+        {pending.map((p) => (
+          <div key={p.volume_id} className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3">
+            <User size={17} className="text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">{p.owner}</div>
+              <div className="text-[12.5px] text-label-2">
+                {p.online
+                  ? p.idle_min >= idleMin
+                    ? `电脑开着，已经空闲 ${p.idle_min} 分钟`
+                    : `电脑开着${p.idle_min ? `，空闲 ${p.idle_min} 分钟` : "，正在用"}`
+                  : "电脑已关机：下次自动合并时就会更新"}
+                {p.since ? ` · ${fmtAgo(p.since)}开始等待` : ""}
+              </div>
+            </div>
+            <Button size="sm" loading={busy === p.volume_id} disabled={disabled} onClick={() => (p.online ? setAsk(p) : go(p))}>
+              现在更新
+            </Button>
+          </div>
+        ))}
+      </div>
+      <Modal
+        open={!!ask}
+        onOpenChange={(o) => !o && setAsk(null)}
+        title={ask ? `现在更新 ${ask.owner} 的游戏盘？` : ""}
+        width={480}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAsk(null)}>
+              取消
+            </Button>
+            <Button variant="primary" loading={!!busy} onClick={() => ask && go(ask)}>
+              断开并更新
+            </Button>
+          </>
+        }
+      >
+        <div className="grid gap-2.5 text-[13px] leading-relaxed">
+          <p>
+            {ask?.owner} 的电脑还开着。更新时会<b>断开 TA 的游戏盘约 2 分钟</b>，把 TA 最近新装的游戏并进母盘，再换上包含所有人游戏的新盘，然后自动接回。
+          </p>
+          <ul className="grid gap-1.5 rounded-[14px] bg-fill px-4 py-3">
+            <li className="text-orange-ink">· 先确认 TA <b>没在玩游戏、Steam 没在下载</b>：正在用的游戏会报错，没下载完的要重新下载。</li>
+            <li>· 接回后如果 Steam 里的游戏显示「需要更新」或找不到，重启一次 Steam 就好。</li>
+          </ul>
+        </div>
+      </Modal>
+    </Card>
   );
 }
 
@@ -277,11 +372,11 @@ function Flow({ on }: { on: boolean }) {
 }
 
 /* ---------- 定时 ---------- */
-function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boolean; hour: number }; onChange: (e: boolean, h: number) => void; last?: MergeResult }) {
+function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boolean; hour: number; update_idle?: boolean }; onChange: (e: boolean, h: number, idle?: boolean) => void; last?: MergeResult }) {
   return (
     <Card className="flex flex-col">
       <CardTitle
-        sub="大家离线时执行；有人在线就每 10 分钟重试，最多等 3 小时"
+        sub="有人电脑开着也照常合并，不打断 TA"
         right={
           <button
             role="switch"
@@ -312,6 +407,19 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
         </select>
         <span className="text-[13px] text-label-2">开始</span>
       </div>
+      <label className={cn("mt-3 flex items-start gap-2 text-[12.5px] transition-opacity", !schedule.enabled && "opacity-40")}>
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          disabled={!schedule.enabled}
+          checked={schedule.update_idle !== false}
+          onChange={(e) => onChange(schedule.enabled, schedule.hour, e.target.checked)}
+        />
+        <span>
+          常开的电脑：夜里空闲 30 分钟以上时也更新它的游戏盘
+          <span className="block text-label-2">会断开它的游戏盘约 2 分钟再自动接回；不勾就等它关机后再更新</span>
+        </span>
+      </label>
       <div className="mt-auto pt-4 text-[12.5px] text-label-2">
         {last ? (
           <>

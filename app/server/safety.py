@@ -14,6 +14,7 @@ LVM 的还原点 / 副本按名字认母盘（gvx_rp_<母盘>_<时间>）：精�
 """
 
 import json
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -178,6 +179,81 @@ def destroy_check_copy(engine: str, copy_full: str) -> None:
         origin = origin.strip()
         if rc == 0 and "@" + AUX_SNAP + "chk-" in origin:
             run_cmd(["zfs", "destroy", origin], timeout=60)
+
+
+# ---------- 在线玩家盘的临时快照（合并时只读它，不打断正在用这块盘的电脑） ----------
+def create_temp_snapshot(vol: Dict[str, Any]) -> Dict[str, Any]:
+    """给玩家盘拍一份瞬时快照并做成可读的块设备。LVM：精简快照；ZFS：快照 + 克隆（zvol 快照默认没有设备节点）。"""
+    eng, full = vol.get("engine"), vol.get("full_name", "")
+    ts = _ts()
+    if eng == "lvm-thin":
+        vg, lv = full.split("/", 1)
+        name = f"{AUX_PREFIX}tmp_{lv}_{ts}"
+        rc, out, err = run_cmd(["lvcreate", "-s", "-n", name, "--addtag", AUX_TAG, full], timeout=60)
+        if rc != 0:
+            return {"ok": False, "error": (err or out).strip()}
+        rc, out, err = run_cmd(["lvchange", "-ay", "-K", f"{vg}/{name}"], timeout=30)
+        if rc != 0:
+            run_cmd(["lvremove", "-f", f"{vg}/{name}"], timeout=120)
+            return {"ok": False, "error": (err or out).strip()}
+        return {"ok": True, "engine": eng, "full": f"{vg}/{name}", "device": f"/dev/{vg}/{name}"}
+    if eng == "zfs":
+        parent = full.rsplit("/", 1)[0]
+        snap = f"{full}@{AUX_SNAP}tmp-{ts}"
+        name = f"{parent}/{AUX_PREFIX}tmp_{full.rsplit('/', 1)[-1]}_{ts}"
+        rc, out, err = run_cmd(["zfs", "snapshot", snap], timeout=60)
+        if rc != 0:
+            return {"ok": False, "error": (err or out).strip()}
+        rc, out, err = run_cmd(["zfs", "clone", "-o", "com.sun:auto-snapshot=false", snap, name], timeout=60)
+        if rc != 0:
+            run_cmd(["zfs", "destroy", snap], timeout=60)
+            return {"ok": False, "error": (err or out).strip()}
+        dev = f"/dev/zvol/{name}"
+        run_cmd(["udevadm", "settle", "--timeout=15"], timeout=20)
+        for _ in range(40):
+            if os.path.exists(dev):
+                break
+            time.sleep(0.25)
+        return {"ok": True, "engine": eng, "full": name, "device": dev}
+    return {"ok": False, "error": f"不支持的引擎：{eng}"}
+
+
+def drop_temp_snapshot(snap: Dict[str, Any]) -> None:
+    full = snap.get("full", "")
+    if f"{AUX_PREFIX}tmp_" not in full:
+        return
+    if snap.get("engine") == "lvm-thin":
+        run_cmd(["lvremove", "-f", full], timeout=120)
+    elif snap.get("engine") == "zfs":
+        rc, origin, _ = run_cmd(["zfs", "get", "-Hp", "-o", "value", "origin", full], timeout=15)
+        run_cmd(["zfs", "destroy", "-r", full], timeout=120)
+        origin = origin.strip()
+        if rc == 0 and "@" + AUX_SNAP + "tmp-" in origin:
+            run_cmd(["zfs", "destroy", origin], timeout=60)
+
+
+def cleanup_temp_snapshots(vols: List[Dict[str, Any]]) -> None:
+    """上次合并中途退出时留下的临时快照。"""
+    seen = set()
+    for v in vols:
+        eng, full = v.get("engine"), v.get("full_name", "")
+        if eng == "lvm-thin" and "/" in full:
+            vg = full.split("/", 1)[0]
+            if ("lvm", vg) in seen:
+                continue
+            seen.add(("lvm", vg))
+            for lv in _lvs(vg):
+                if lv.get("lv_name", "").startswith(f"{AUX_PREFIX}tmp_") and AUX_TAG in (lv.get("lv_tags") or "").split(","):
+                    run_cmd(["lvremove", "-f", f"{vg}/{lv['lv_name']}"], timeout=120)
+        elif eng == "zfs" and "/" in full:
+            parent = full.rsplit("/", 1)[0]
+            if ("zfs", parent) in seen:
+                continue
+            seen.add(("zfs", parent))
+            rc, out, _ = run_cmd(["zfs", "list", "-H", "-o", "name", "-d", "1", parent], timeout=20)
+            for name in out.split() if rc == 0 else []:
+                if name.rsplit("/", 1)[-1].startswith(f"{AUX_PREFIX}tmp_"):
+                    drop_temp_snapshot({"engine": "zfs", "full": name})
 
 
 # ---------- 用还原点 / 体检副本替换母盘 ----------

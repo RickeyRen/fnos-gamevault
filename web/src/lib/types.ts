@@ -341,12 +341,17 @@ export interface MergeResult {
 }
 export interface MergeInfo {
   state: { running: boolean; step: string; progress: number; log: { ts: number; level: string; msg: string }[]; last: MergeResult | null };
-  schedule: { enabled: boolean; hour: number };
+  schedule: { enabled: boolean; hour: number; update_idle?: boolean };
   history: MergeResult[];
   preview: MergeGame[];
   scanned_at: number;
   topology: { base?: string; clones?: { name: string; owner: string }[] };
   online: string[];
+  /** 母盘连着电脑（装游戏那台）：这时不能合并 */
+  base_online?: boolean;
+  /** 合并时电脑开着、自己的盘还没更新的玩家 */
+  pending?: { volume_id: string; name: string; owner: string; since: number; online: boolean; idle_min: number }[];
+  idle_min_required?: number;
   error: string;
 }
 

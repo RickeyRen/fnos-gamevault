@@ -566,7 +566,7 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
         />
         <span>
           每天 {String(hour).padStart(2, "0")}:00 自动<Term k="合并" />（推荐）
-          <span className="block text-[12.5px] text-label-2">只在所有人都没连着的时候进行；有人在玩就自动顺延。</span>
+          <span className="block text-[12.5px] text-label-2">有人电脑开着也照常合并，不打断 TA；TA 自己的游戏盘等关机或夜里空闲时再更新。</span>
         </span>
       </label>
     </div>
@@ -635,7 +635,7 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
         <div className="min-w-0 flex-1 text-[13.5px] leading-relaxed">
           <div className="text-[17px] font-semibold">全部设置好了</div>
           <div className="mt-1">
-            以后的日常：每个人在自己的电脑上照常用 Steam 玩、下载、更新游戏。夜里所有人都下线后，新游戏自动合并进母盘，第二天大家都能玩。
+            以后的日常：每个人在自己的电脑上照常用 Steam 玩、下载、更新游戏。每天夜里新游戏自动合并进母盘，第二天大家都能玩（电脑一直开着的人，会在夜里空闲时更新）。
           </div>
           <ul className="mt-2 grid gap-1 text-label-2">
             <li>· 加新电脑 / 新玩家：「总览 → 玩家 → 添加玩家」，跟着三步走。</li>

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """自动合并：把玩家克隆盘里新装 / 更新的 Steam 游戏并入母盘，再用新母盘重建所有克隆。
 
-流程（所有玩家离线时执行）：
-  1. 检查母盘和克隆都没有 iSCSI 客户端在线，取消它们的导出
+流程：
+  1. 母盘不能有电脑连着；离线的玩家盘取消导出。还连着电脑的玩家盘（常开的电脑）不打断：
+     给它拍一份瞬时快照，从快照里只读，只取完整安装、10 分钟内没变过的游戏；它自己的盘先不重建，
+     记成「待更新」，等那台电脑关机（或夜里空闲 30 分钟以上被短暂断开）时再补一次合并、重建
   2. 体检：每块盘的 NTFS 不能被 Windows 标成「需要检查」，否则不合并（坏的数据会扩散到所有玩家）
   3. 给母盘留还原点（只留最近一份），出问题可以整体退回合并前
   4. 克隆只读挂载、母盘读写挂载（ntfs-3g，经 loop 设备按分区偏移挂载）
@@ -295,6 +297,49 @@ def top_level_items(root: str) -> List[str]:
     return out
 
 
+# 在线玩家盘（从瞬时快照读）：Steam 正在下载 / 更新 / 运行的游戏不取，等下次
+_LIVE_BAD_STATE = ~(4 | 2)
+LIVE_SETTLE_SECS = 600
+
+
+def live_filter(mans: Dict[str, Dict[str, Any]], now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
+    """从在线盘的快照里只挑完整安装、最近 10 分钟没动过清单的游戏（Windows 可能还有没写完的数据）。"""
+    now = now or time.time()
+    out = {}
+    for appid, m in mans.items():
+        if not (m["state"] & 4) or (m["state"] & _LIVE_BAD_STATE):
+            continue
+        try:
+            if now - os.path.getmtime(m["acf_path"]) < LIVE_SETTLE_SECS:
+                continue
+        except OSError:
+            continue
+        out[appid] = m
+    return out
+
+
+def recently_modified(path: str, secs: float, limit: int = 200000) -> bool:
+    """目录里有没有最近 secs 秒内改过的文件（在线盘的非 Steam 文件夹：正在写的不复制）。"""
+    cutoff = time.time() - secs
+    n = 0
+    try:
+        if os.path.getmtime(path) > cutoff and not os.path.isdir(path):
+            return True
+        for root, dirs, files in os.walk(path):
+            for f in files:
+                n += 1
+                if n > limit:
+                    return True  # 太大，保守起见当作在变
+                try:
+                    if os.lstat(os.path.join(root, f)).st_mtime > cutoff:
+                        return True
+                except OSError:
+                    pass
+    except OSError:
+        return True
+    return False
+
+
 def plan_merge(base: Dict[str, Dict[str, Any]], clones: Dict[str, Dict[str, Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """每个游戏取 buildid 最高、且完整安装（StateFlags=4）的那份；母盘已有同版或更新则跳过。"""
     best: Dict[str, Dict[str, Any]] = {}
@@ -330,6 +375,26 @@ class MergeRunner:
         self.progress = 0.0
         self.last_result: Optional[Dict[str, Any]] = None
 
+    # ---------- 待更新的玩家盘（合并时电脑开着，没能重建） ----------
+    def pending(self) -> Dict[str, Dict[str, Any]]:
+        st = self.d.get("store")
+        try:
+            p = st.get_setting("merge_pending", {}) if st else {}
+        except Exception:  # noqa: BLE001
+            p = {}
+        return p if isinstance(p, dict) else {}
+
+    def _set_pending(self, add: List[Dict[str, Any]], remove: List[str]) -> None:
+        st = self.d.get("store")
+        if not st:
+            return
+        p = self.pending()
+        for vid in remove:
+            p.pop(vid, None)
+        for c in add:
+            p.setdefault(c["id"], {"since": int(time.time()), "name": c["name"]})
+        st.set_setting("merge_pending", p)
+
     def state(self) -> Dict[str, Any]:
         return {"running": self.running, "step": self.step, "progress": round(self.progress, 3), "log": self.log[-200:], "last": self.last_result}
 
@@ -352,7 +417,10 @@ class MergeRunner:
             v.get("origin", "").split("@")[0] == bfull or v.get("parent_base") == bfull or v.get("origin", "").split("/")[-1] == base["name"])]
         return {"base": base, "clones": clones}
 
-    def start(self, force: bool = False, reason: str = "手动", import_roots: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    def start(self, force: bool = False, reason: str = "手动", import_roots: Optional[Dict[str, str]] = None,
+              only_ids: Optional[List[str]] = None, kick_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+        """only_ids：只处理这几块玩家盘（补更新）；kick_ids：这几块即使连着电脑也先断开再重建（常开的电脑）。
+        force 已不再需要：玩家在线不再挡住合并。"""
         with self.lock:
             if self.running:
                 return {"ok": False, "error": "合并已在进行中"}
@@ -361,11 +429,13 @@ class MergeRunner:
             topo = self.topology()
             if topo.get("error"):
                 return {"ok": False, "error": topo["error"]}
+            if only_ids is not None:
+                topo = {"base": topo["base"], "clones": [c for c in topo["clones"] if c["id"] in set(only_ids)]}
             if not topo["clones"] and not import_roots:
                 return {"ok": False, "error": "母盘还没有克隆盘，不需要合并"}
-            busy = self.online_clients(topo)
-            if busy and not force and not import_roots:
-                return {"ok": False, "blocked": True, "error": "有玩家在线：" + "、".join(busy) + "。请先关闭 Steam 并断开 iSCSI。"}
+            if topo["base"]["id"] in self.online_ids(topo):
+                return {"ok": False, "blocked": True,
+                        "error": "母盘还连着一台电脑（装游戏用的那台）。合并要往母盘里写，请先在那台电脑上退出 Steam、断开母盘"}
             # 放在所有拒绝条件之后：确定要合并了，才去作废体检副本（定时合并每 10 分钟试一次，不能每次都作废）
             guard = self.d["check_guard"]() if self.d.get("check_guard") else ""
             if guard:
@@ -373,8 +443,20 @@ class MergeRunner:
             self.running = True
             self.log = []
             self.progress = 0.0
-        threading.Thread(target=self._run, args=(topo, reason, import_roots), name="gv-merge", daemon=True).start()
+        threading.Thread(target=self._run, args=(topo, reason, import_roots, set(kick_ids or [])), name="gv-merge", daemon=True).start()
         return {"ok": True, "message": "导入已开始" if import_roots else "合并已开始"}
+
+    def online_ids(self, topo: Dict[str, Any]) -> set:
+        """连着电脑的盘（母盘或玩家盘）的 id。"""
+        blocks = {v["block_name"]: v for v in [topo["base"], *topo["clones"]] if v.get("block_name")}
+        ids = set()
+        for t in self.d["targets"]():
+            if t["active_clients"]:
+                for l in t["luns"]:
+                    v = blocks.get(l.get("block_name"))
+                    if v:
+                        ids.add(v["id"])
+        return ids
 
     def online_clients(self, topo: Dict[str, Any]) -> List[str]:
         blocks = {v["block_name"]: v for v in [topo["base"], *topo["clones"]] if v.get("block_name")}
@@ -389,13 +471,23 @@ class MergeRunner:
         return busy
 
     # ---------- 合并 / 换母盘共用的步骤 ----------
-    def _preflight(self, disks: List[Dict[str, Any]]) -> None:
+    def _preflight(self, disks: List[Dict[str, Any]], live: Optional[Dict[str, str]] = None) -> List[str]:
+        """live：在线盘 id → 快照设备。在线盘有问题只跳过它，不挡住整次合并；返回被跳过的盘 id。"""
+        live = live or {}
+        skipped: List[str] = []
         """只读体检：NTFS 被 Windows 标成「需要检查」的盘不能参与合并，否则错误会被写进母盘、扩散到所有玩家。"""
         import safety  # 延迟导入：safety 也依赖本模块
         self._set("体检：检查每块盘的 NTFS 状态", 0.03)
         problems = []
         for v in disks:
             who = v.get("owner") or v["name"]
+            if v["id"] in live:
+                h = safety.ntfs_health(live[v["id"]], v["name"] + "_s")
+                if not h.get("ok"):
+                    skipped.append(v["id"])
+                    why = "被 Windows 标记为需要检查磁盘" if h.get("dirty") else f"读不了：{h.get('error')}"
+                    self._log(f"{who} 的电脑开着，它的盘快照{why}，这次先不读它", "warn")
+                continue
             if not wait_released(v["device_path"]):
                 self._log(f"{who} 的盘还被占用，体检可能读不到", "warn")
             h = safety.ntfs_health(v["device_path"], v["name"])
@@ -410,7 +502,8 @@ class MergeRunner:
                 problems.append(f"{who}（{v['name']}）的 NTFS 读不了：{h.get('error')}")
         if problems:
             raise RuntimeError("体检没通过，这次不合并：" + "；".join(problems))
-        self._log(f"体检通过：{len(disks)} 块盘的 NTFS 都正常")
+        self._log(f"体检通过：{len(disks) - len(skipped)} 块盘的 NTFS 都正常")
+        return skipped
 
     def _clean_depots(self, base_lib: str) -> None:
         """去掉母盘 acf 里只属于部分账号的组件（每次合并都整体过一遍，以前并进来的也一起清理）。"""
@@ -535,7 +628,7 @@ class MergeRunner:
                 except Exception:  # noqa: BLE001
                     pass
 
-    def _run(self, topo: Dict[str, Any], reason: str, import_roots: Optional[Dict[str, str]] = None) -> None:
+    def _run(self, topo: Dict[str, Any], reason: str, import_roots: Optional[Dict[str, str]] = None, kick: Optional[set] = None) -> None:
         """普通合并：所有克隆离线，读克隆 → 写母盘 → 重建克隆。
         导入模式（import_roots）：从现成目录（如备份）写母盘，克隆不动；写完后若克隆都离线就顺手重建，
         否则留给下一次合并重建。"""
@@ -543,18 +636,38 @@ class MergeRunner:
         base, clones = topo["base"], topo["clones"]
         result: Dict[str, Any] = {"started_at": started, "reason": reason, "status": "error", "added": [], "skipped": [], "bytes": 0, "errors": []}
         importing = bool(import_roots)
-        pause_ids = {base["id"]} if importing else {base["id"], *[c["id"] for c in clones]}
+        kick = kick or set()
+        # 还连着电脑、又不要求断开的玩家盘：读快照，不暂停导出、不重建
+        live_ids = set() if importing else (self.online_ids(topo) - {base["id"]} - kick)
+        offline = [c for c in clones if c["id"] not in live_ids]
+        live = [c for c in clones if c["id"] in live_ids]
+        pause_ids = {base["id"]} if importing else {base["id"], *[c["id"] for c in offline]}
         saved_exports = [e for e in self.d["exports"]() if e["volume_id"] in pause_ids]
+        kicked_at = time.time() if kick else 0.0
+        snaps: Dict[str, Dict[str, Any]] = {}
         copied_ok = False
         try:
-            self._set(f"准备：母盘 {base['name']}，" + (f"从 {len(import_roots)} 个目录导入" if importing else f"{len(clones)} 块克隆"), 0.02)
+            self._set(f"准备：母盘 {base['name']}，" + (f"从 {len(import_roots)} 个目录导入" if importing else f"{len(clones)} 块玩家盘"), 0.02)
             for e in saved_exports:
                 self.d["unexport"](e["iqn"])
                 self._log(f"已暂停导出 {e['name']}")
+                if e["volume_id"] in kick:
+                    kicked_at = time.time()  # 从真正断开那一刻算
+                    self._log(f"{e['name']} 的电脑一直开着且已空闲，先断开它的游戏盘，更新完自动接回", "warn")
             if priv.IS_ROOT:
                 os.makedirs(MNT_ROOT, exist_ok=True)
 
-            self._preflight([base] if importing else [base, *clones])
+            import safety  # 延迟导入：safety 也依赖本模块
+            safety.cleanup_temp_snapshots([base, *clones])
+            for c in live:
+                sn = safety.create_temp_snapshot(c)
+                if sn.get("ok"):
+                    snaps[c["id"]] = sn
+                    self._log(f"{c.get('owner') or c['name']} 的电脑开着：不打断 TA，从瞬时快照里读 TA 新装的游戏")
+                else:
+                    self._log(f"{c.get('owner') or c['name']} 的电脑开着，拍快照失败，这次先不读它：{sn.get('error')}", "warn")
+            skipped = set(self._preflight([base] if importing else [base, *clones], {k: v["device"] for k, v in snaps.items()}))
+            skipped |= {c["id"] for c in live if c["id"] not in snaps}
             self._set("给母盘留还原点（合并出问题时可以整体退回）", 0.035)
             rp = self.d["restore_point"](base) if self.d.get("restore_point") else {"ok": True, "name": ""}
             if not rp.get("ok"):
@@ -569,6 +682,7 @@ class MergeRunner:
                 bm = Mounted(base["device_path"], "base", rw=True).__enter__()
                 mounts.append(bm)
                 sources: Dict[str, str] = {}
+                live_names = {c.get("owner") or c["name"] for c in live}
                 if importing:
                     for name, path in import_roots.items():
                         if not os.path.isdir(path):
@@ -576,7 +690,16 @@ class MergeRunner:
                         sources[name] = path
                 else:
                     for c in clones:
-                        cm = Mounted(c["device_path"], c["name"], rw=False).__enter__()
+                        if c["id"] in skipped:
+                            continue
+                        dev = snaps[c["id"]]["device"] if c["id"] in snaps else c["device_path"]
+                        try:
+                            cm = Mounted(dev, c["name"], rw=False).__enter__()
+                        except Exception as e:  # noqa: BLE001
+                            if c["id"] in snaps:  # 在线盘的快照挂不上：跳过它，不影响别人
+                                self._log(f"{c.get('owner') or c['name']} 的盘快照挂载失败，这次先不读它：{e}", "warn")
+                                continue
+                            raise
                         mounts.append(cm)
                         sources[c.get("owner") or c["name"]] = cm.path
 
@@ -587,6 +710,12 @@ class MergeRunner:
                     self._log("母盘还没有 Steam 库，已创建 SteamLibrary/steamapps")
                 base_mans = read_manifests(base_lib)
                 src_mans = {name: read_manifests(library_root(path)) for name, path in sources.items()}
+                for name in list(src_mans):
+                    if name in live_names:
+                        kept = live_filter(src_mans[name])
+                        if len(kept) < len(src_mans[name]):
+                            self._log(f"{name}: 电脑开着，{len(src_mans[name]) - len(kept)} 款正在下载 / 更新 / 运行或刚装完的游戏这次先不并，下次再说")
+                        src_mans[name] = kept
                 for name, mans in src_mans.items():
                     self._log(f"{name}: 找到 {len(mans)} 款 Steam 游戏，{len(top_level_items(sources[name]))} 个其他文件夹")
                 plan = plan_merge(base_mans, src_mans)
@@ -624,6 +753,9 @@ class MergeRunner:
                         dst = os.path.join(bm.path, item)
                         if not inside(src, root) or (os.path.lexists(dst) and not inside(dst, bm.path)):
                             continue
+                        if name in live_names and recently_modified(src, 2 * 3600):
+                            self._log(f"{item}（来自 {name}）：电脑开着，里面的文件 2 小时内还在变，这次先不同步")
+                            continue
                         self._set(f"同步其他文件夹 {item}（来自 {name}）", 0.66 + 0.18 * idx / max(1, len(names)))
                         args = ["rsync", "-rtu", "--inplace", "--stats", src + ("/" if os.path.isdir(src) else ""), dst + ("/" if os.path.isdir(src) else "")]
                         if os.path.isdir(src):
@@ -652,7 +784,7 @@ class MergeRunner:
                         result["errors"].append(friendly_errors.explain(f"卸载 {m.name}: {e}"))
 
             if copied_ok:
-                rebuild = clones
+                rebuild = offline
                 if importing:
                     busy = self.online_clients({"base": base, "clones": clones})
                     if busy:
@@ -668,11 +800,30 @@ class MergeRunner:
                 self._rebuild(rebuild, base, result)
                 if importing and not rebuild and clones:
                     result["errors"].append("克隆盘未重建（有玩家在线），下次合并时会自动重建")
+                if not importing:
+                    rebuilt_ok = [c["id"] for c in rebuild if not any(c["name"] in e for e in result["errors"])]
+                    self._set_pending(live, rebuilt_ok)
+                    if live:
+                        result["pending"] = [c.get("owner") or c["name"] for c in live]
+                        self._log("、".join(result["pending"]) + " 的电脑开着，TA 们新装的游戏已并进母盘；"
+                                  "TA 们自己的游戏盘等电脑关机（或夜里空闲时）再更新，到时就能看到别人新装的游戏")
             result["status"] = "ok" if copied_ok and not result["errors"] else ("partial" if copied_ok else "error")
         except Exception as e:  # noqa: BLE001
             result["errors"].append(friendly_errors.explain(str(e)))
             self._log(str(e), "error")
         finally:
+            for sn in snaps.values():
+                try:
+                    import safety
+                    safety.drop_temp_snapshot(sn)
+                except Exception as e:  # noqa: BLE001
+                    self._log(f"删临时快照失败：{e}", "warn")
+            # 被断开的常开电脑：至少断开 2 分钟再接回，让 Windows 确实把旧盘卸掉（iSCSI 默认 15 秒内重连会继续用旧缓存）
+            if kicked_at:
+                wait = 120 - (time.time() - kicked_at)
+                if wait > 0:
+                    self._set("等那台电脑确认盘已断开", 0.96)
+                    time.sleep(wait)
             self._set("恢复 iSCSI 导出", 0.97)
             vols = {v["id"]: v for v in self.d["volumes"]()}
             for e in saved_exports:

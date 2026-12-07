@@ -40,7 +40,8 @@ export const api = {
   unexportVolume: (b: { iqn: string; force?: boolean }) => post<ActionResult>("api/iscsi/unexport", b),
   merge: () => req<MergeInfo>("api/merge"),
   mergeRun: (force = false) => post<ActionResult>("api/merge/run", { force }),
-  mergeSchedule: (b: { enabled: boolean; hour: number }) => post<ActionResult>("api/merge/schedule", b),
+  mergeSchedule: (b: { enabled: boolean; hour: number; update_idle?: boolean }) => post<ActionResult>("api/merge/schedule", b),
+  mergeUpdatePlayer: (volume_id: string) => post<ActionResult>("api/merge/update-player", { volume_id }),
   runBench: (b: { device_path: string; engine: string }) => post<ActionResult>("api/benchmark/run", b),
 
   authStatus: () => req<{ configured: boolean; authed: boolean; gateway?: boolean; password_set?: boolean }>("api/auth/status"),

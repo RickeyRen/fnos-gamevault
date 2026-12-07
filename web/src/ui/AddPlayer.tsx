@@ -218,7 +218,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                   <div>
                     打开 Steam →<b>「设置 → 存储空间」</b>→ 点上方的下拉框选<b>「添加驱动器」</b>→ 选新出来的那块 Steam-… 盘。母盘里的游戏会直接显示为已安装，个别游戏第一次启动前可能要「验证文件」。
                   </div>
-                  <div className="text-[12px] text-label-2">以后这台电脑装的新游戏、更新，会在夜里所有人都下线后自动合并进母盘，大家共享。</div>
+                  <div className="text-[12px] text-label-2">以后这台电脑装的新游戏、更新，每天夜里自动合并进母盘，大家共享；电脑不关机也没关系。</div>
                 </div>
               ) : (
                 <div className="grid gap-1.5 text-[12.5px] text-label-2">

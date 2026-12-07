@@ -478,11 +478,62 @@ def _reconcile_loop() -> None:
 
 
 def _merge_schedule() -> dict:
-    return store.get_setting("merge_schedule", {"enabled": False, "hour": 4})
+    sch = dict(store.get_setting("merge_schedule", {"enabled": False, "hour": 4}))
+    sch.setdefault("update_idle", True)  # 常开的电脑：夜里空闲时也更新它的游戏盘
+    return sch
+
+
+IDLE_MIN = 30
+
+
+def _idle_minutes(block: str) -> int:
+    """这块盘连续多少分钟几乎没有读写（按 10 秒一格的历史，最多看 1 小时）。"""
+    if not block:
+        return 0
+    items = metrics.get_range("1h")
+    n = 0
+    for it in reversed(items):
+        b = (it.get("blocks") or {}).get(block) or {}
+        if b.get("read_mbs", 0) + b.get("write_mbs", 0) > 0.05 or b.get("read_iops", 0) + b.get("write_iops", 0) > 5:
+            break
+        n += 1
+    return n * 10 // 60
+
+
+def _pending_view(topo: dict) -> list:
+    """待更新的玩家盘：合并时电脑开着、自己的盘还没用新母盘重建的。"""
+    if topo.get("error"):
+        return []
+    pend = merger.pending()
+    on = merger.online_ids(topo)
+    out = []
+    for c in topo["clones"]:
+        p = pend.get(c["id"])
+        if p:
+            out.append({"volume_id": c["id"], "name": c["name"], "owner": c.get("owner") or c["name"], "since": p.get("since", 0),
+                        "online": c["id"] in on, "idle_min": _idle_minutes(c.get("block_name", "")) if c["id"] in on else 0})
+    return out
+
+
+def _merge_followups(sch: dict) -> None:
+    """当天已经合并过之后：把待更新的玩家盘补上。电脑关了的直接补；常开且空闲 30 分钟以上的，短暂断开后补。"""
+    topo = merger.topology()
+    pend = _pending_view(topo)
+    if not pend:
+        return
+    off = [p["volume_id"] for p in pend if not p["online"]]
+    if off:
+        merger.start(reason="补更新（电脑已关机）", only_ids=off)
+        return
+    if sch.get("update_idle", True):
+        idle = [p["volume_id"] for p in pend if p["online"] and p["idle_min"] >= IDLE_MIN]
+        if idle:
+            merger.start(reason="更新常开的电脑（已空闲）", only_ids=idle, kick_ids=idle)
 
 
 def _merge_loop() -> None:
-    """每天在设定的整点后 3 小时窗口内尝试合并；有人在线就每 10 分钟重试。"""
+    """每天在设定的整点后 3 小时窗口内合并一次（玩家在线也照常，读快照）；之后每 10 分钟看看
+    有没有待更新的玩家盘可以补上（电脑关了，或常开的电脑空闲了）。"""
     last_try = 0.0
     while True:
         time.sleep(60)
@@ -496,17 +547,18 @@ def _merge_loop() -> None:
                 continue
             now = time.localtime()
             today = time.strftime("%Y-%m-%d", now)
-            if store.get_setting("merge_last_auto_day", "") == today:
-                continue
             hour = int(sch.get("hour", 4))
             if not (hour <= now.tm_hour < hour + 3) or time.time() - last_try < 600:
                 continue
             last_try = time.time()
-            res = merger.start(force=False, reason="定时")
+            if merger.running:
+                continue
+            if store.get_setting("merge_last_auto_day", "") == today:
+                _merge_followups(sch)
+                continue
+            res = merger.start(reason="定时")
             if res.get("ok") or "不需要合并" in str(res.get("error", "")):
                 store.set_setting("merge_last_auto_day", today)
-            if res.get("ok"):
-                _trigger_async_scan()
         except Exception as e:  # noqa: BLE001
             print(f"merge loop error: {e}", flush=True)
 
@@ -766,6 +818,9 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                     "clones": [{"name": c["name"], "owner": c.get("owner", "")} for c in topo["clones"]],
                 },
                 "online": [] if topo.get("error") else merger.online_clients(topo),
+                "base_online": False if topo.get("error") else topo["base"]["id"] in merger.online_ids(topo),
+                "pending": _pending_view(topo),
+                "idle_min_required": IDLE_MIN,
                 "error": topo.get("error", ""),
             })
 
@@ -1166,8 +1221,20 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             store.log_audit("refresh_clone", body.get("clone_full_name", ""), "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
             return self._send_json(res, 200 if res.get("ok") else 400)
 
+        if path == "/api/merge/update-player":
+            # 手动更新某位玩家的游戏盘：电脑开着就先断开它（约 2 分钟），把 TA 新装的游戏并进母盘再用新母盘重建
+            vid = str(body.get("volume_id", ""))
+            topo = merger.topology()
+            c = None if topo.get("error") else next((x for x in topo["clones"] if x["id"] == vid), None)
+            if not c:
+                return self._send_json({"ok": False, "error": "找不到这块玩家盘"}, 404)
+            online = vid in merger.online_ids(topo)
+            res = merger.start(reason="手动更新玩家盘", only_ids=[vid], kick_ids=[vid] if online else [])
+            store.log_audit("merge_update_player", c["name"], "ok" if res.get("ok") else "error", str(res.get("message") or res.get("error", "")))
+            return self._send_json(res, 200 if res.get("ok") else 409)
+
         if path == "/api/merge/run":
-            res = merger.start(force=bool(body.get("force")), reason="手动")
+            res = merger.start(reason="手动")
             return self._send_json(res, 200 if res.get("ok") else 409)
 
         if path == "/api/merge/import":
@@ -1186,9 +1253,11 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             return self._send_json(res, 200 if res.get("ok") else 409)
 
         if path == "/api/merge/schedule":
-            sch = {"enabled": bool(body.get("enabled")), "hour": max(0, min(23, int(body.get("hour", 4))))}
+            cur = _merge_schedule()
+            sch = {"enabled": bool(body.get("enabled")), "hour": max(0, min(23, int(body.get("hour", 4)))),
+                   "update_idle": bool(body["update_idle"]) if "update_idle" in body else cur.get("update_idle", True)}
             store.set_setting("merge_schedule", sch)
-            store.log_audit("merge_schedule", "system", "ok", f"enabled={sch['enabled']} hour={sch['hour']}")
+            store.log_audit("merge_schedule", "system", "ok", f"enabled={sch['enabled']} hour={sch['hour']} update_idle={sch['update_idle']}")
             return self._send_json({"ok": True, "schedule": sch})
 
         if path == "/api/iscsi/export":
