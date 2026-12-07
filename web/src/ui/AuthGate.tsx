@@ -44,6 +44,8 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
     setBusy(true);
     try {
       await (setup ? api.authSetup(pw) : api.login(pw));
+      // 刚设过 / 用密码登录过，说明密码已经有了：「开始使用」第 1 步不要再让人设一遍
+      session.passwordSet = true;
       onDone();
     } catch (e2) {
       setErr((e2 as Error).message);

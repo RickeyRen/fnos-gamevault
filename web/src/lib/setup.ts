@@ -45,13 +45,9 @@ export function setupState(o: Overview): SetupState {
     .filter((v) => v.role === "clone")
     .map((v) => {
       const exp = exports.find((e) => e.volume_id === v.id);
-      return {
-        vol: v,
-        name: v.owner || v.display_name || v.name,
-        exp,
-        paired: !!exp && exp.initiators.length > 0,
-        online: !!targetOf(v, targets)?.active_clients.length,
-      };
+      const online = !!targetOf(v, targets)?.active_clients.length;
+      // 正连着电脑的玩家一定已经连接过（重装后数据库里没有配对记录时也一样），不要再让人「继续连接」
+      return { vol: v, name: v.owner || v.display_name || v.name, exp, paired: online || (!!exp && exp.initiators.length > 0), online };
     });
   const allPaired = players.length > 0 && players.every((p) => p.paired);
   const current = !hasStorage ? 0 : !base ? 1 : installStep !== "done" ? 2 : players.length === 0 ? 3 : !allPaired ? 3 : 4;

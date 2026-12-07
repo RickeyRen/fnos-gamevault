@@ -541,7 +541,7 @@ class StorageEngine:
                     inferred_role = "private"
                 else:
                     inferred_role = "standalone"
-            inferred_owner = r.get("owner") or self._infer_owner(v["name"])
+            inferred_owner = r.get("owner") or self._infer_owner(v["name"], inferred_role)
             v["role"] = inferred_role
             v["owner"] = inferred_owner
             v["display_name"] = r.get("display_name") or v["name"]
@@ -565,9 +565,14 @@ class StorageEngine:
         }
 
     @staticmethod
-    def _infer_owner(name: str) -> str:
-        # 玩家由用户在「卷管理」里指定（建克隆时自动记下）；这里只认出母盘
+    def _infer_owner(name: str, role: str = "") -> str:
+        # 玩家由用户在「卷管理」里指定（建克隆时自动记下）。数据库里没有记录时（重装后数据目录被清掉），
+        # 从 GameVault 自己的命名规则 steam_shared_<玩家> / lv_steam_shared_<玩家> 认回玩家，免得玩家盘都变成「未分配」
         low = name.lower()
         if "base" in low or "mother" in low or "master" in low:
             return "共享母盘"
+        if role == "clone":
+            m = re.match(r"^(?:lv_)?steam_shared_(.+)$", name, re.I)
+            if m:
+                return m.group(1)
         return ""

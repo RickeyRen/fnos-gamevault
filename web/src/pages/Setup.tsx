@@ -259,6 +259,9 @@ function StorageStep({ o, ok }: { o: Overview; ok: boolean }) {
       <div>
         还没有能放游戏的<Term k="存储空间" />。在飞牛里建一个（建议专门给游戏用，几块机械盘就行）：
       </div>
+      <div className="text-[12.5px] text-label-2">
+        已经有存储空间却显示没找到？GameVault 只能用文件系统是 <b>ZFS</b> 的存储空间，Btrfs、ext4 的用不了，需要另外拿硬盘建一个 ZFS 的。
+      </div>
       <Ol
         items={[
           <>打开飞牛桌面的<b>「存储空间管理」</b>，点<b>「创建存储空间」</b></>,
