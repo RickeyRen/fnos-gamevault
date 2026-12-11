@@ -58,7 +58,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
         <Section icon={<History size={17} />} title="还原点" sub="每次合并写母盘之前自动建立，只保留最近一份">
           {rp ? (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 flex-1 text-[13px]">
+              <div className="min-w-[11rem] flex-1 text-[13px]">
                 <div className="font-semibold">上次合并之前 · {fmtTime(rp.created_at)}</div>
                 <div className="text-[12px] text-label-2">{rp.bytes != null ? `额外占用 ${fmtBytes(rp.bytes)}` : "只占合并后被改写的那部分空间"}</div>
               </div>

@@ -112,8 +112,17 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
         ))}
         {(eng !== "lvm-thin" ? zfsPools : []).map((p) => (
           <Card key={p.name}>
-            <CardTitle sub={`碎片 ${p.frag_pct}% · 去重 ${p.dedup_ratio}`} right={<Badge t={p.health === "ONLINE" ? "green" : "red"}>{p.health}</Badge>}>
-              ZFS 池 <span className="text-label-2">{p.name.length > 24 ? p.name.slice(0, 22) + "…" : p.name}</span>
+            <CardTitle
+              sub={pro ? `${p.fnos_label ? p.fnos_label + " · " : ""}碎片 ${p.frag_pct}% · 去重 ${p.dedup_ratio}` : "放游戏盘的飞牛存储空间"}
+              right={<Badge t={p.health === "ONLINE" ? "green" : "red"}>{pro ? p.health : p.health === "ONLINE" ? "正常" : "有故障"}</Badge>}
+            >
+              {pro ? (
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  ZFS 池 <span className="truncate text-label-2">{p.name}</span>
+                </span>
+              ) : (
+                p.fnos_label || "游戏存储空间"
+              )}
             </CardTitle>
             <PoolBar label="已用" pct={p.cap_pct} left={`${fmtBytes(p.alloc_bytes)} / ${fmtBytes(p.size_bytes)}`} />
           </Card>
@@ -125,7 +134,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <div className="text-[15px] font-semibold">{pro ? "全部卷" : "游戏盘"} · {sorted.length}</div>
         </div>
-        {sorted.length === 0 && <Empty title="没有游戏盘">点击右上角「新建母盘」开始</Empty>}
+        {sorted.length === 0 && <Empty title="没有游戏盘">点上方的「新建母盘」开始</Empty>}
         <div className="flex flex-col">
           <AnimatePresence initial={false}>
             {sorted.map((v, i) => {

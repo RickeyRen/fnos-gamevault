@@ -263,7 +263,7 @@ function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNu
         {pending.map((p) => (
           <div key={p.volume_id} className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3">
             <User size={17} className="text-accent" />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[11rem] flex-1">
               <div className="font-semibold">{p.owner}</div>
               <div className="text-[12.5px] text-label-2">
                 {p.online

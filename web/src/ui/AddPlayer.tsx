@@ -175,7 +175,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
 
               <div className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3.5">
                 <Download size={20} className="text-accent" />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[11rem] flex-1">
                   <div className="font-semibold">下载「{who}」的连接脚本</div>
                   <div className="text-[12px] text-label-2">一次性的：第一次运行的那台电脑会成为这块盘的主人，7 天内有效</div>
                 </div>

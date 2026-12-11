@@ -119,6 +119,12 @@ body {
   background: var(--bg-wash);
 }
 
+/* 网格的子项默认不会比内容更窄：一行长文字（哪怕加了 truncate）就能把整列撑宽，
+   手机上整页变宽后 iOS / 飞牛 App 会把页面缩小显示。统一允许网格子项收缩。 */
+.grid > * {
+  min-width: 0;
+}
+
 /* 玻璃面板 */
 .glass {
   background: var(--glass);

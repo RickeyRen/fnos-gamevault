@@ -587,21 +587,24 @@ function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }
         <span className="grid h-9 w-9 place-items-center rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-accent">
           <Users size={17} />
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold">{p.name}</div>
+        {/* 状态标签放在名字下面：手机竖屏时右边只留一个按钮，名字和容量不会被挤成一两个字一行 */}
+        <div className="min-w-[8rem] flex-1">
+          <div className="font-semibold break-words">{p.name}</div>
           <div className="text-[12.5px] text-label-2">
             自己占用 {fmtBytes(p.vol.used_bytes)} · 容量 {fmtBytes(p.vol.logical_size_bytes)}
           </div>
+          <div className="mt-1.5">
+            {p.online ? (
+              <Badge t="green">
+                <LiveDot /> 在线
+              </Badge>
+            ) : p.paired ? (
+              <Badge t="blue">已连接过</Badge>
+            ) : (
+              <Badge t="orange">等待在 TA 的电脑上运行</Badge>
+            )}
+          </div>
         </div>
-        {p.online ? (
-          <Badge t="green">
-            <LiveDot /> 在线
-          </Badge>
-        ) : p.paired ? (
-          <Badge t="blue">已连接过</Badge>
-        ) : (
-          <Badge t="orange">等待在 TA 的电脑上运行</Badge>
-        )}
         {!p.paired ? (
           <Button variant="primary" size="sm" onClick={onContinue}>
             继续连接
@@ -651,7 +654,7 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
             ) : (
               <>
                 <li>· 建议到「连接」页点一次「一键优化」，玩家读盘更快。</li>
-                <li>· 有玩家说游戏打不开或报磁盘错误：先看「总览」里的提醒，按提示处理；还解决不了，打开左下角「专业模式」看「日志」页。</li>
+                <li>· 有玩家说游戏打不开或报磁盘错误：先看「总览」里的提醒，按提示处理；还解决不了，打开菜单底部的「专业模式」看「日志」页。</li>
               </>
             )}
           </ul>

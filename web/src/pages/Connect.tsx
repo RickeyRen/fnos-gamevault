@@ -54,7 +54,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
 
   const ring = tuning?.nic_ring;
   const ringOk = ring && ring.max_rx && ring.cur_rx === ring.max_rx && ring.cur_tx === ring.max_tx;
-  const sysOk = tuning ? Object.entries(RECOMMEND).every(([k, v]) => norm(tuning.sysctls[k]) === v) : false;
+  const sysOk = tuning ? Object.entries(RECOMMEND).every(([k, v]) => norm(tuning.sysctls?.[k]) === v) : false;
 
   const apply = async () => {
     if (!tuning) return;
@@ -104,7 +104,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
                 return (
                   <div key={v.id} className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3">
                     <LiveDot on={ips.length > 0} />
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-[11rem] flex-1">
                       <div className="truncate text-[14px] font-semibold">{friendlyName(v)}</div>
                       <div className="text-[12.5px] text-label-2">
                         {ips.length
@@ -156,7 +156,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
             </div>
           </div>
         </Card>
-        <div className="px-2 text-[12px] text-label-2">想看 iSCSI 目标、会话和具体参数？打开左下角的「专业模式」。</div>
+        <div className="px-2 text-[12px] text-label-2">想看 iSCSI 目标、会话和具体参数？打开菜单底部的「专业模式」。</div>
         <ScriptModal vol={scriptVol} targets={targets} onClose={() => setScriptVol(undefined)} />
       </Page>
     );
@@ -284,7 +284,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
               </div>
               <div className="grid gap-1.5 rounded-[16px] bg-fill px-4 py-3 text-[12px]">
                 {Object.entries(RECOMMEND).map(([k, v]) => {
-                  const cur = norm(tuning.sysctls[k]);
+                  const cur = norm(tuning.sysctls?.[k]);
                   return <Row key={k} k={k.replace("net.", "")} v={<span className={cur === v ? "text-green-ink" : "text-orange-ink"}>{cur || "—"}{cur !== v && <span className="text-label-3"> → {v}</span>}</span>} />;
                 })}
               </div>

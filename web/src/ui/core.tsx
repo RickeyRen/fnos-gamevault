@@ -241,7 +241,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   );
 }
 export const inputCls =
-  "h-9 rounded-[11px] border border-sep bg-[var(--glass-strong)] px-3 text-[13px] text-label outline-none transition focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_25%,transparent)]";
+  "h-9 rounded-[11px] border border-sep bg-[var(--glass-strong)] px-3 text-[13px] pointer-coarse:h-10 pointer-coarse:text-[16px] text-label outline-none transition focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_25%,transparent)]";
 
 /** 页面容器：子元素依次浮现 */
 export function Page({ children, className }: { children: ReactNode; className?: string }) {
