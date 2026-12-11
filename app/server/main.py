@@ -139,8 +139,15 @@ def _managed(engine: str, full_name: str):
     return _find_volume(prefix + (full_name or ""))
 
 
-NO_DIR_ACCESS = ("GameVault 没有读取这个文件夹的权限。请在飞牛「应用中心 → GameVault → 设置」里给它授权这个文件夹"
-                 "（只读就够），再回来选")
+NO_DIR_ACCESS = ("GameVault 没有读取这个文件夹的权限。请在飞牛「应用中心 → 已安装 → GameVault → 应用设置 → 可访问文件」里"
+                 "添加这个文件夹（只读就够），再点路径旁的复制按钮，把路径粘贴到上面的框里")
+
+
+def _fnos_path(p: str) -> str:
+    """把飞牛界面里复制出来的路径（如「存储空间 3/备份/游戏」）换成 /vol3/备份/游戏；其他原样返回。"""
+    p = (p or "").strip().strip('"').strip("'")
+    m = re.match(r"^/?存储空间\s*(\d+)(/.*)?$", p)
+    return f"/vol{m.group(1)}{m.group(2) or ''}" if m else p
 
 
 def _find_volume(volume_id: str):
@@ -921,12 +928,14 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/fs/list":
-            base = os.path.realpath((qs.get("path") or ["/"])[0] or "/")
+            base = os.path.realpath(_fnos_path((qs.get("path") or ["/"])[0]) or "/")
             if base == "/":
                 dirs = sorted(d for d in os.listdir("/") if re.match(r"^vol\d+$", d))
-                return self._send_json({"path": "/", "dirs": [{"name": d, "path": "/" + d} for d in dirs]})
-            if not re.match(r"^/vol\d+(/|$)", base) or not os.path.isdir(base):
-                return self._send_json({"ok": False, "error": "只能浏览 /volN 下的目录"}, 400)
+                return self._send_json({"path": "/", "dirs": [{"name": re.sub(r"^vol([1-9]\d*)$", r"存储空间 \1", d), "path": "/" + d} for d in dirs]})
+            if not re.match(r"^/vol\d+(/|$)", base):
+                return self._send_json({"ok": False, "error": "只能选存储空间里的文件夹"}, 400)
+            if not os.path.isdir(base):
+                return self._send_json({"ok": False, "error": "找不到这个文件夹。路径对的话，多半是 GameVault 还没有权限：" + NO_DIR_ACCESS[NO_DIR_ACCESS.index("请"):]}, 404)
             items = []
             try:
                 for d in sorted(os.listdir(base)):
@@ -1241,7 +1250,7 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             roots = body.get("roots") or {}
             clean = {}
             for name, pth in roots.items():
-                real = os.path.realpath(str(pth))
+                real = os.path.realpath(_fnos_path(str(pth)))
                 if not re.match(r"^/vol\d+/", real) or not os.path.isdir(real):
                     return self._send_json({"ok": False, "error": f"目录不可用: {pth}"}, 400)
                 if not os.access(real, os.R_OK | os.X_OK):

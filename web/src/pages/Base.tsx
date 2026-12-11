@@ -602,7 +602,8 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
 function DirPicker({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (p: string) => void }) {
   const [ls, setLs] = useState<FsList | null>(null);
   const [err, setErr] = useState("");
-  const go = (p: string) => api.fsList(p).then((x) => { setLs(x); setErr(""); }).catch((e) => setErr((e as Error).message));
+  const [typed, setTyped] = useState("");
+  const go = (p: string) => api.fsList(p).then((x) => { setLs(x); setErr(""); setTyped(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => {
     if (open) go(ls?.path || "/");
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -612,7 +613,7 @@ function DirPicker({ open, onClose, onPick }: { open: boolean; onClose: () => vo
       open={open}
       onOpenChange={(v) => !v && onClose()}
       title="选择目录"
-      description={ls?.path}
+      description={ls ? (ls.path === "/" ? "所有存储空间" : ls.path.replace(/^\/vol([1-9]\d*)/, "存储空间 $1")) : ""}
       width={560}
       footer={
         <>
@@ -622,6 +623,10 @@ function DirPicker({ open, onClose, onPick }: { open: boolean; onClose: () => vo
       }
     >
       <div className="grid gap-1.5 text-[13px]">
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) go(typed.trim()); }}>
+          <input className={inputCls} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="也可以粘贴路径，如：存储空间 3/备份/游戏" />
+          <Button type="submit" disabled={!typed.trim()}>前往</Button>
+        </form>
         {err && <div className="text-red">{err}</div>}
         {ls?.steam_here && <div className="rounded-[12px] bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-3 py-2 text-green-ink">这个目录里有 Steam 游戏库</div>}
         {ls && ls.path !== "/" && (
