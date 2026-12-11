@@ -31,7 +31,7 @@ class FakeStat:
     st_uid = 0
 
 
-gp.os.lstat = lambda p: FakeStat() if p.startswith("/run/gamevault") else _real_lstat(p)
+gp.os.lstat = lambda p, *a, **k: FakeStat() if str(p).startswith("/run/gamevault") else _real_lstat(p, *a, **k)
 MOUNTED = {"/run/gamevault/merge/mounted"}
 gp.os.path.ismount = lambda p: p in MOUNTED
 os.environ["SUDO_UID"] = "963"

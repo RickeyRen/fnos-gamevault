@@ -347,7 +347,7 @@ export interface MergeInfo {
     started_at?: number;
     // 正在复制时的细节（2.8.1 起）：第几款 / 共几款、已复制字节、当前这款的进度、速度和预计剩余
     detail?: {
-      phase?: "steam" | "folders";
+      phase?: "steam" | "workshop" | "folders";
       index?: number;
       count?: number;
       item?: string;

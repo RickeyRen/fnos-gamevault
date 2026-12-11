@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import friendly_errors
 import priv
+import steam_workshop
 from storage_engine import run_cmd
 
 MNT_ROOT = "/run/gamevault/merge"
@@ -109,19 +110,65 @@ def dm_remove(name: str) -> None:
         time.sleep(1)
 
 
-def wait_released(device_path: str, timeout: float = 30) -> bool:
-    """等块设备没有任何打开者（dm open count 为 0）。"""
+def _dev_numbers(name: str) -> List[str]:
+    """块设备本身和它所有分区的「主:次」设备号，如 ["230:0", "230:1"]。"""
+    nums = []
+    base = os.path.join("/sys/block", name)
+    for d in [base] + [os.path.join(base, x) for x in (os.listdir(base) if os.path.isdir(base) else []) if x.startswith(name)]:
+        try:
+            with open(os.path.join(d, "dev"), encoding="utf-8") as f:
+                nums.append(f.read().strip())
+        except OSError:
+            pass
+    return nums
+
+
+def device_busy(device_path: str) -> bool:
+    """块设备是否还被别人用着：被挂载、被 device-mapper / loop 套着（holders），或还是 iSCSI 后端。
+
+    device-mapper 设备（dm-N，比如 LVM 卷）另外看 dm 的打开计数。
+    ZFS zvol（zdN）、普通盘不是 dm 设备，dmsetup info 对它们必然报错：以前把报错当成「被占用」，
+    ZFS 上的盘因此永远显示被占用、每次白等 30 秒。"""
     real = os.path.realpath(device_path)
     name = os.path.basename(real)
-    holders = os.path.join("/sys/block", name, "holders")
-    end = time.time() + timeout
-    while time.time() < end:
+    if name.startswith("dm-"):
         rc, out, _ = run_cmd(["dmsetup", "info", "-c", "--noheadings", "-o", "open", "-j", _read_major(real), "-m", _read_minor(real)], timeout=5)
-        busy = rc != 0 or out.strip() not in ("0", "")
-        if not busy and not (os.path.isdir(holders) and os.listdir(holders)):
+        if rc != 0 or out.strip() not in ("0", ""):
             return True
-        time.sleep(0.5)
+    base = os.path.join("/sys/block", name)
+    parts = [x for x in (os.listdir(base) if os.path.isdir(base) else []) if x.startswith(name)]
+    for d in [base] + [os.path.join(base, x) for x in parts]:
+        h = os.path.join(d, "holders")
+        if os.path.isdir(h) and os.listdir(h):
+            return True
+    nums = set(_dev_numbers(name))
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as f:
+            if any(line.split()[2] in nums for line in f if len(line.split()) > 2):
+                return True
+    except OSError:
+        pass
+    # 还挂在 iSCSI 后端上（取消导出会删掉 GameVault 自己的后端；这里防的是别的程序或残留）
+    for up in glob.glob("/sys/kernel/config/target/core/*/*/udev_path"):
+        try:
+            with open(up, encoding="utf-8") as f:
+                p = f.read().strip()
+        except OSError:
+            continue
+        if p and (p == device_path or os.path.realpath(p) == real):
+            return True
     return False
+
+
+def wait_released(device_path: str, timeout: float = 30) -> bool:
+    """等块设备没人用（见 device_busy）。"""
+    end = time.time() + timeout
+    while True:
+        if not device_busy(device_path):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.5)
 
 
 def _read_major(dev: str) -> str:
@@ -594,6 +641,62 @@ class MergeRunner:
         if info.offline:
             self._log("这次连不上 Steam 组件信息接口（api.steamcmd.net），只按缓存和内置名单处理", "warn")
 
+    def _merge_workshop(self, base_lib: str, sources: Dict[str, str], live_names: set, result: Dict[str, Any]) -> None:
+        """把各玩家盘上的 Steam 创意工坊物品并进母盘（只处理母盘里有的游戏，同一物品取最新）。"""
+        base_apps = set(read_manifests(base_lib))
+        todo: List[Tuple[str, str, str, Dict[str, Any], List[str]]] = []  # (来源, 库, appid, 源记录, 物品)
+        for name, root in sources.items():
+            lib = library_root(root)
+            if not lib:
+                continue
+            for appid in steam_workshop.workshop_appids(lib):
+                if appid not in base_apps:
+                    continue
+                src_aw = steam_workshop.read_workshop(lib, appid)
+                if not src_aw:
+                    continue
+                items = steam_workshop.plan_items(steam_workshop.read_workshop(base_lib, appid), src_aw)
+                if items:
+                    todo.append((name, lib, appid, src_aw, items))
+        if not todo:
+            return
+        total = sum(len(t[4]) for t in todo)
+        self.detail = {"phase": "workshop", "count": total, "index": 0, "phase_started": time.time()}
+        merged: List[Tuple[str, str, int]] = []
+        n = 0
+        for name, lib, appid, src_aw, items in todo:
+            done_items = []
+            wroot = os.path.join(lib, "steamapps", "workshop", "content")
+            for item in items:
+                n += 1
+                src = steam_workshop.item_dir(lib, appid, item)
+                dst = steam_workshop.item_dir(base_lib, appid, item)
+                if not os.path.isdir(src) or not inside(src, wroot):
+                    continue
+                if name in live_names and recently_modified(src, 2 * 3600):
+                    self._log(f"创意工坊物品 {item}（游戏 {appid}，来自 {name}）：电脑开着，2 小时内还在变，这次先不同步")
+                    continue
+                size = steam_workshop._num((src_aw.get("WorkshopItemsInstalled") or {}).get(item, {}).get("size"))
+                self.detail.update({"index": n, "item": f"创意工坊 {appid}/{item}", "item_bytes": size, "item_done": 0, "item_pct": 0})
+                self.step = f"同步创意工坊物品 {item}（游戏 {appid}，来自 {name}）"
+                self.progress = 0.66 + 0.04 * n / total
+                os.makedirs(dst, exist_ok=True)
+                rc, _, err = run_cmd(["rsync", "-rt", "--delete", "--inplace", src + "/", dst + "/"], timeout=6 * 3600)
+                if rc not in (0, 24):
+                    self._log(f"创意工坊物品 {item}（游戏 {appid}）复制失败，跳过：{err.strip()[-200:]}", "error")
+                    continue
+                done_items.append(item)
+                merged.append((appid, item, size))
+            if done_items:
+                base_aw = steam_workshop.read_workshop(base_lib, appid)
+                steam_workshop.write_workshop(base_lib, appid, steam_workshop.merge_acf(base_aw, src_aw, done_items))
+        if merged:
+            nbytes = sum(x[2] for x in merged)
+            result["added"].append({"appid": "", "name": "Steam 创意工坊", "buildid": 0, "action": "folder", "source": "、".join(sorted({t[0] for t in todo})),
+                                    "owners": sorted({t[0] for t in todo}), "size_bytes": nbytes, "kind": "folder"})
+            result["bytes"] += nbytes
+            self._log("创意工坊：并入 " + steam_workshop.summarize(merged))
+
     def _rebuild(self, clones: List[Dict[str, Any]], base: Dict[str, Any], result: Dict[str, Any]) -> None:
         for c in clones:
             if not wait_released(c["device_path"]):
@@ -824,6 +927,7 @@ class MergeRunner:
                     result["bytes"] += p["size_bytes"]
 
                 self._clean_depots(base_lib)
+                self._merge_workshop(base_lib, sources, live_names, result)
 
                 # 非 Steam：盘根目录的其他文件夹，只增不删，同名文件取较新的（rsync -u）
                 names = list(sources.items())

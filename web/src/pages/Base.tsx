@@ -475,7 +475,7 @@ function RunCard({ info }: { info: MergeInfo }) {
   const copied = (d.done_bytes ?? 0) + (d.item_done ?? 0);
   const elapsed = s.started_at ? (now / 1000 - s.started_at) : 0;
   const facts: string[] = [];
-  if (s.running && d.count) facts.push(`${d.phase === "folders" ? "文件夹" : "游戏"} ${d.index ?? 0} / ${d.count}`);
+  if (s.running && d.count) facts.push(`${d.phase === "folders" ? "文件夹" : d.phase === "workshop" ? "创意工坊物品" : "游戏"} ${d.index ?? 0} / ${d.count}`);
   if (s.running && d.total_bytes) facts.push(`已复制 ${fmtBytes(copied)} / ${fmtBytes(d.total_bytes)}`);
   else if (s.running && copied) facts.push(`已复制 ${fmtBytes(copied)}`);
   if (s.running && d.speed_bps) facts.push(`${fmtBytes(d.speed_bps)}/s`);
