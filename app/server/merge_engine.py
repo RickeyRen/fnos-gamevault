@@ -26,6 +26,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+import friendly_errors
 import priv
 from storage_engine import run_cmd
 
@@ -176,8 +177,9 @@ def format_ntfs(device_path: str, label: str = "GameVault") -> Dict[str, Any]:
     rc, out, _ = run_cmd(["sfdisk", "-J", dev], timeout=10)
     if rc == 0 and out.strip():
         return {"ok": False, "error": "盘上已经有分区，不再格式化"}
+    # first-lba 写死：RAIDZ 上的 zvol 报告的「最佳 I/O」可达 32 MiB，sfdisk 默认把首个可用扇区对齐到那里，start=2048 会被拒
     rc, out, err = run_cmd(["sfdisk", "--quiet", "--wipe", "always", dev], timeout=30,
-                           input_text=f"label: gpt\nstart=2048, type={NTFS_TYPE}, name=\"{label[:30]}\"\n")
+                           input_text=f"label: gpt\nfirst-lba: 2048\nstart=2048, type={NTFS_TYPE}, name=\"{label[:30]}\"\n")
     if rc != 0:
         return {"ok": False, "error": f"分区失败: {(err or out).strip()}"}
     run_cmd(["blockdev", "--rereadpt", dev], timeout=10)

@@ -3,7 +3,7 @@ import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Moni
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { api, session } from "../lib/api";
+import { api, session, type ActionResult } from "../lib/api";
 import { useData, useProMode } from "../lib/store";
 import { friendlyName } from "../lib/derive";
 import { useAction } from "../lib/useAction";
@@ -304,7 +304,7 @@ function BaseStep({ o }: { o: Overview }) {
     return (
       <div className="grid gap-2">
         <div className="flex items-center gap-2">
-          <Check size={15} className="text-green" /> {pro ? `母盘「${s.base.display_name || s.base.name}」` : "母盘"}已建好，容量 {fmtBytes(s.base.logical_size_bytes)}，已格式化，Windows 连上就能用。
+          <Check size={15} className="text-green" /> {pro ? `母盘「${s.base.display_name || s.base.name}」` : "母盘"}已建好，容量 {fmtBytes(s.base.logical_size_bytes)}。
         </div>
         <div className="text-label-2">以后容量不够了，可以在「游戏盘」页里随时扩大，不影响已装的游戏。</div>
       </div>
@@ -312,7 +312,11 @@ function BaseStep({ o }: { o: Overview }) {
   if (!c) return <div className="text-label-2">先完成第 1 步。</div>;
 
   const create = () =>
-    run("base", () => api.createBase({ engine: c.engine, pool: c.pool, name: "games_base", size_gb: size, display_name: "母盘", format: true }), "母盘已建好");
+    run("base", async () => {
+      const r = (await api.createBase({ engine: c.engine, pool: c.pool, name: "games_base", size_gb: size, display_name: "母盘", format: true })) as ActionResult & { formatted?: boolean };
+      // 自动格式化失败时不能只报「已建好」：否则 Windows 连上看到的是一块没分区的盘，小白会以为坏了
+      return { ...r, message: r.formatted === false ? "母盘已建好，但没能自动格式化：连上 Windows 后在「磁盘管理」里把它格式化成 NTFS 就行" : "母盘已建好" };
+    });
 
   return (
     <div className="grid gap-4">
