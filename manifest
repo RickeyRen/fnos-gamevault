@@ -1,5 +1,5 @@
 appname                    = gamevault
-version                    = 2.8.0
+version                    = 2.8.1
 display_name               = GameVault 共享游戏盘
 desc                       = 一份游戏，全家共享：在 NAS 上装一块母盘，给每位玩家一块克隆盘（iSCSI 挂到 Windows 当本地盘），只占一份空间；玩家新下载的游戏可自动合并回母盘。支持飞牛 ZFS 存储空间和 LVM 精简卷（可配 bcache NVMe 缓存），提供游戏库分析、玩家电脑绑定与 CHAP、一键连接脚本、扩容和实时性能监控。
 platform                   = x86
@@ -13,4 +13,4 @@ desktop_uidir              = ui
 desktop_applaunchname      = gamevault.Application
 service_port               = 18868
 checkport                  = true
-changelog                  = v2.8.0：电脑一直开着的玩家不再挡住合并。合并时读取开着的电脑的游戏盘快照，不打断 TA，TA 新装好的游戏照样并进母盘给大家玩（正在下载、更新、运行或刚装完的游戏留到下次）；TA 自己的游戏盘等电脑关机后自动更新，常开的电脑会在夜里空闲 30 分钟以上时短暂断开约 2 分钟再更新（可在「合并」页关掉），也可以在「合并」页手动「现在更新」。
+changelog                  = v2.8.1：修复在 RAIDZ 存储空间上新建的母盘没有被自动格式化、连上 Windows 只看到一块空盘的问题；合并或导入失败时会写明原因，不再只显示「失败」；「从备份导入」选目录时可以直接粘贴飞牛里复制的文件夹路径，存储空间显示成「存储空间 N」。包含 2.8.0 的全部改进：电脑一直开着的玩家不再挡住合并，读取开着的电脑的游戏盘快照，不打断 TA。
