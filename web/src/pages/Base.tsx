@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, ArrowUp, CheckCircle2, ChevronDown, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
@@ -338,7 +338,12 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
           ))}
         </div>
       </div>
-      {running && <Bar pct={progress * 100} h={6} color="linear-gradient(90deg,#ff9f0a,#ff375f)" />}
+      {running && (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1"><Bar pct={progress * 100} h={6} color="linear-gradient(90deg,#ff9f0a,#ff375f)" /></div>
+          <span className="shrink-0 text-[13px] font-semibold tnum">{Math.round(progress * 100)}%</span>
+        </div>
+      )}
     </Card>
   );
 }
@@ -452,21 +457,69 @@ const statusText = (h: MergeResult) =>
 /* ---------- 运行中 ---------- */
 function RunCard({ info }: { info: MergeInfo }) {
   const s = info.state;
+  const d = s.detail ?? {};
+  const [showLog, setShowLog] = useState(true);
+  const logRef = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!s.running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [s.running]);
+  // 新日志进来时停在最底下（用户往上翻看旧日志时不打扰）
+  useEffect(() => {
+    const el = logRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 60) el.scrollTop = el.scrollHeight;
+  }, [s.log.length]);
+  const pct = Math.round(s.progress * 1000) / 10;
+  const copied = (d.done_bytes ?? 0) + (d.item_done ?? 0);
+  const elapsed = s.started_at ? (now / 1000 - s.started_at) : 0;
+  const facts: string[] = [];
+  if (s.running && d.count) facts.push(`${d.phase === "folders" ? "文件夹" : "游戏"} ${d.index ?? 0} / ${d.count}`);
+  if (s.running && d.total_bytes) facts.push(`已复制 ${fmtBytes(copied)} / ${fmtBytes(d.total_bytes)}`);
+  else if (s.running && copied) facts.push(`已复制 ${fmtBytes(copied)}`);
+  if (s.running && d.speed_bps) facts.push(`${fmtBytes(d.speed_bps)}/s`);
+  if (s.running && elapsed > 0) facts.push(`已用 ${fmtDur(Math.round(elapsed))}`);
+  if (s.running && d.eta_secs) facts.push(`预计还要 ${fmtDur(Math.round(d.eta_secs))}`);
   return (
     <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-      <Card>
+      {/* 卡片自带的入场动画靠父级传「show」，这里父级是普通动画，要自己指定，不然卡片会一直透明 */}
+      <Card initial="hidden" animate="show">
         <CardTitle right={s.running ? <Spinner className="text-orange" /> : s.last?.status === "ok" ? <CheckCircle2 size={18} className="text-green" /> : <XCircle size={18} className="text-red" />}>
           {s.running ? "正在执行" : "上一次执行"}
         </CardTitle>
-        <div className="mb-2 text-[14px] font-semibold">{s.step}</div>
-        <Bar pct={s.progress * 100} h={8} color={s.running ? "linear-gradient(90deg,#ff9f0a,#ff375f)" : s.last?.status === "error" ? "var(--red)" : "var(--green)"} />
-        <div className="scroll mt-3 max-h-[220px] rounded-[14px] bg-black/85 p-3 font-mono text-[11.5px] leading-relaxed text-[#d1d1d6]">
-          {s.log.map((l, i) => (
-            <div key={i} className={l.level === "error" ? "text-[#ff6961]" : ""}>
-              <span className="text-[#8e8e93]">{new Date(l.ts * 1000).toLocaleTimeString("zh-CN", { hour12: false })}</span> {l.msg}
-            </div>
-          ))}
+        <div className="mb-2 flex items-baseline justify-between gap-3">
+          <div className="min-w-0 text-[14px] font-semibold">{s.step}</div>
+          <div className="shrink-0 text-[22px] font-bold tnum">{pct.toFixed(pct < 10 ? 1 : 0)}%</div>
         </div>
+        <Bar pct={s.progress * 100} h={8} color={s.running ? "linear-gradient(90deg,#ff9f0a,#ff375f)" : s.last?.status === "error" ? "var(--red)" : "var(--green)"} />
+        {facts.length > 0 && <div className="mt-2 text-[12.5px] text-label-2 tnum">{facts.join(" · ")}</div>}
+        {s.running && d.item && (
+          <div className="mt-3 rounded-[14px] bg-fill px-3 py-2.5">
+            <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[12.5px]">
+              <span className="min-w-0 truncate font-semibold">{d.item}</span>
+              <span className="shrink-0 text-label-2 tnum">
+                {d.item_bytes ? `${fmtBytes(Math.min(d.item_done ?? 0, d.item_bytes))} / ${fmtBytes(d.item_bytes)}` : fmtBytes(d.item_done ?? 0)} · {d.item_pct ?? 0}%
+              </span>
+            </div>
+            <Bar pct={d.item_pct ?? 0} h={4} color="var(--accent)" />
+          </div>
+        )}
+        {!s.running && s.last?.errors?.length ? (
+          <div className="mt-3 grid gap-1 text-[13px] text-red">{s.last.errors.map((e, i) => <div key={i}>{e}</div>)}</div>
+        ) : null}
+        <button className="mt-3 flex items-center gap-1 text-[12.5px] font-semibold text-accent-ink" onClick={() => setShowLog(!showLog)}>
+          <ChevronDown size={14} className={cn("transition", !showLog && "-rotate-90")} /> 详细日志（{s.log.length} 条）
+        </button>
+        {showLog && (
+          <div ref={logRef} className="scroll mt-2 max-h-[280px] rounded-[14px] bg-black/85 p-3 font-mono text-[11.5px] leading-relaxed text-[#d1d1d6]">
+            {s.log.map((l, i) => (
+              <div key={i} className={l.level === "error" ? "text-[#ff6961]" : l.level === "warn" ? "text-[#ffd60a]" : ""}>
+                <span className="text-[#8e8e93]">{new Date(l.ts * 1000).toLocaleTimeString("zh-CN", { hour12: false })}</span> {l.msg}
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </motion.div>
   );

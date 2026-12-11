@@ -340,7 +340,28 @@ export interface MergeResult {
   errors: string[];
 }
 export interface MergeInfo {
-  state: { running: boolean; step: string; progress: number; log: { ts: number; level: string; msg: string }[]; last: MergeResult | null };
+  state: {
+    running: boolean;
+    step: string;
+    progress: number;
+    started_at?: number;
+    // 正在复制时的细节（2.8.1 起）：第几款 / 共几款、已复制字节、当前这款的进度、速度和预计剩余
+    detail?: {
+      phase?: "steam" | "folders";
+      index?: number;
+      count?: number;
+      item?: string;
+      item_bytes?: number;
+      item_done?: number;
+      item_pct?: number;
+      done_bytes?: number;
+      total_bytes?: number;
+      speed_bps?: number;
+      eta_secs?: number | null;
+    };
+    log: { ts: number; level: string; msg: string }[];
+    last: MergeResult | null;
+  };
   schedule: { enabled: boolean; hour: number; update_idle?: boolean };
   history: MergeResult[];
   preview: MergeGame[];

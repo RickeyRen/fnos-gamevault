@@ -21,10 +21,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import friendly_errors
 import priv
@@ -204,6 +205,15 @@ def format_ntfs(device_path: str, label: str = "GameVault") -> Dict[str, Any]:
     return {"ok": True, "message": f"已格式化为 NTFS（卷标 {label}）"}
 
 
+def _dur(secs: float) -> str:
+    secs = int(secs)
+    if secs < 60:
+        return f"{secs} 秒"
+    if secs < 3600:
+        return f"{secs // 60} 分 {secs % 60} 秒"
+    return f"{secs // 3600} 小时 {secs % 3600 // 60} 分"
+
+
 class Mounted:
     """loop + ntfs-3g 挂载的上下文管理器。"""
 
@@ -375,6 +385,8 @@ class MergeRunner:
         self.step = ""
         self.log: List[Dict[str, Any]] = []
         self.progress = 0.0
+        self.detail: Dict[str, Any] = {}
+        self.started_at = 0.0
         self.last_result: Optional[Dict[str, Any]] = None
 
     # ---------- 待更新的玩家盘（合并时电脑开着，没能重建） ----------
@@ -398,7 +410,57 @@ class MergeRunner:
         st.set_setting("merge_pending", p)
 
     def state(self) -> Dict[str, Any]:
-        return {"running": self.running, "step": self.step, "progress": round(self.progress, 3), "log": self.log[-200:], "last": self.last_result}
+        d = dict(self.detail)
+        if d.get("phase_started"):
+            # 平均速度按本阶段已复制的字节算，用来估计剩余时间
+            moved = d.get("done_bytes", 0) + d.get("item_done", 0)
+            secs = max(1.0, time.time() - d["phase_started"])
+            d["speed_bps"] = int(moved / secs) if moved else 0
+            left = max(0, d.get("total_bytes", 0) - moved)
+            d["eta_secs"] = int(left / d["speed_bps"]) if d["speed_bps"] and d.get("total_bytes") else None
+        return {"running": self.running, "step": self.step, "progress": round(self.progress, 4), "detail": d,
+                "started_at": int(self.started_at), "log": self.log[-500:], "last": self.last_result}
+
+    def _rsync_live(self, args: List[str], timeout: int, on_bytes: Callable[[int, int], None]) -> Tuple[int, str, str]:
+        """跑 rsync 并实时回报已复制字节（--info=progress2），让网页能显示单款游戏的进度和速度。
+        返回 (rc, 除进度行以外的输出, stderr)，和 run_cmd 一样。"""
+        env = os.environ.copy()
+        env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + env.get("PATH", "")
+        env["LC_ALL"] = "C"  # 进度行里的数字不带本地化分隔符
+        try:
+            proc = subprocess.Popen(args[:1] + ["--info=progress2", "--no-human-readable"] + args[1:],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        except FileNotFoundError:
+            return 127, "", f"command not found: {args[0]}"
+        err_chunks: List[bytes] = []
+        t = threading.Thread(target=lambda: err_chunks.append(proc.stderr.read() or b""), daemon=True)
+        t.start()
+        deadline = time.time() + timeout
+        out_lines: List[str] = []
+        buf = b""
+        prog = re.compile(rb"^\s*([\d,]+)\s+(\d+)%")
+        while True:
+            chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
+            if not chunk:
+                break
+            buf += chunk
+            parts = re.split(rb"[\r\n]", buf)
+            buf = parts.pop()
+            for line in parts:
+                m = prog.match(line)
+                if m:
+                    on_bytes(int(m.group(1).replace(b",", b"")), int(m.group(2)))
+                elif line.strip():
+                    out_lines.append(line.decode("utf-8", "replace"))
+            if time.time() > deadline:
+                proc.kill()
+                proc.wait()
+                return 124, "\n".join(out_lines), f"timeout: {' '.join(args)}"
+        if buf.strip() and not prog.match(buf):
+            out_lines.append(buf.decode("utf-8", "replace"))
+        rc = proc.wait()
+        t.join(5)
+        return rc, "\n".join(out_lines), b"".join(err_chunks).decode("utf-8", "replace")
 
     def _log(self, msg: str, level: str = "info") -> None:
         self.log.append({"ts": int(time.time()), "level": level, "msg": msg})
@@ -445,6 +507,8 @@ class MergeRunner:
             self.running = True
             self.log = []
             self.progress = 0.0
+            self.detail = {}
+            self.started_at = time.time()
         threading.Thread(target=self._run, args=(topo, reason, import_roots, set(kick_ids or [])), name="gv-merge", daemon=True).start()
         return {"ok": True, "message": "导入已开始" if import_roots else "合并已开始"}
 
@@ -729,17 +793,31 @@ class MergeRunner:
                     raise RuntimeError(f"母盘剩余空间不足：需要 {total / 1024**3:.0f} GB，只剩 {st.free / 1024**3:.0f} GB")
 
                 done = 0
-                for p in plan:
-                    self._set(f"并入 {p['name']}（来自 {p['source']}，build {p['buildid']}）", 0.06 + 0.6 * done / total)
+                self.detail = {"phase": "steam", "count": len(plan), "index": 0, "done_bytes": 0, "total_bytes": total if plan else 0,
+                               "phase_started": time.time()}
+                for i, p in enumerate(plan):
+                    self.detail.update({"index": i + 1, "item": p["name"], "item_bytes": p["size_bytes"], "item_done": 0, "item_pct": 0, "done_bytes": done})
+                    self._set(f"并入 {p['name']}（来自 {p['source']}，{p['size_bytes'] / 1024**3:.1f} GB）", 0.06 + 0.6 * done / total)
                     common = os.path.join(base_lib, "steamapps", "common")
                     dst_dir = os.path.join(common, p["installdir"])
                     if not inside(p["dir"], os.path.dirname(p["dir"])) or (os.path.lexists(dst_dir) and not inside(dst_dir, common)):
                         self._log(f"跳过 {p['name']}：游戏目录是符号链接或不在 Steam 库里", "warn")
                         continue
                     os.makedirs(dst_dir, exist_ok=True)
-                    rc, _, err = run_cmd(["rsync", "-rt", "--delete", "--inplace", p["dir"].rstrip("/") + "/", dst_dir + "/"], timeout=12 * 3600)
+                    t0 = time.time()
+
+                    def _steam_bytes(n: int, pct: int, _done: int = done, _sz: int = p["size_bytes"]) -> None:
+                        n = min(n, _sz) if _sz else n
+                        self.detail.update({"item_done": n, "item_pct": pct})
+                        self.progress = 0.06 + 0.6 * min(1.0, (_done + n) / total)
+
+                    rc, _, err = self._rsync_live(["rsync", "-rt", "--delete", "--inplace", p["dir"].rstrip("/") + "/", dst_dir + "/"],
+                                                  12 * 3600, _steam_bytes)
                     if rc not in (0, 24):
                         raise RuntimeError(f"复制 {p['name']} 失败: {err.strip()[-300:]}")
+                    secs = max(1.0, time.time() - t0)
+                    self._log(f"{p['name']} 完成：{p['size_bytes'] / 1024**3:.1f} GB，用时 {_dur(secs)}，平均 {p['size_bytes'] / secs / 1024**2:.0f} MB/s"
+                              f"（{i + 1}/{len(plan)}）")
                     shutil.copyfile(p["acf_path"], os.path.join(base_lib, "steamapps", os.path.basename(p["acf_path"])))
                     done += p["size_bytes"]
                     result["added"].append({"appid": p["appid"], "name": p["name"], "buildid": p["buildid"], "action": p["action"], "source": p["source"], "owners": p["owners"], "size_bytes": p["size_bytes"], "kind": "steam"})
@@ -749,6 +827,9 @@ class MergeRunner:
 
                 # 非 Steam：盘根目录的其他文件夹，只增不删，同名文件取较新的（rsync -u）
                 names = list(sources.items())
+                folders = [(n, r, it) for n, r in names for it in top_level_items(r)]
+                self.detail = {"phase": "folders", "count": len(folders), "index": 0, "phase_started": time.time()}
+                fidx = 0
                 for idx, (name, root) in enumerate(names):
                     for item in top_level_items(root):
                         src = os.path.join(root, item)
@@ -758,11 +839,22 @@ class MergeRunner:
                         if name in live_names and recently_modified(src, 2 * 3600):
                             self._log(f"{item}（来自 {name}）：电脑开着，里面的文件 2 小时内还在变，这次先不同步")
                             continue
-                        self._set(f"同步其他文件夹 {item}（来自 {name}）", 0.66 + 0.18 * idx / max(1, len(names)))
+                        fidx += 1
+                        self.detail.update({"index": fidx, "item": item, "item_bytes": 0, "item_done": 0, "item_pct": 0})
+                        p0 = 0.66 + 0.18 * (fidx - 1) / max(1, len(folders))
+                        self._set(f"同步其他文件夹 {item}（来自 {name}）", p0)
                         args = ["rsync", "-rtu", "--inplace", "--stats", src + ("/" if os.path.isdir(src) else ""), dst + ("/" if os.path.isdir(src) else "")]
                         if os.path.isdir(src):
                             os.makedirs(dst, exist_ok=True)
-                        rc, out, err = run_cmd(args, timeout=12 * 3600)
+                        t0 = time.time()
+
+                        def _folder_bytes(n: int, pct: int, _p0: float = p0) -> None:
+                            self.detail.update({"item_done": n, "item_pct": pct})
+                            self.progress = _p0 + 0.18 / max(1, len(folders)) * pct / 100
+
+                        rc, out, err = self._rsync_live(args, 12 * 3600, _folder_bytes)
+                        self.detail["done_bytes"] = self.detail.get("done_bytes", 0) + self.detail.get("item_done", 0)
+                        self.detail["item_done"] = 0
                         if rc not in (0, 23, 24):
                             raise RuntimeError(f"同步 {item} 失败: {err.strip()[-300:]}")
                         m = re.search(r"Total transferred file size: ([\d,]+)", out)
@@ -770,10 +862,11 @@ class MergeRunner:
                         if moved > 0:
                             result["added"].append({"appid": "", "name": item, "buildid": 0, "action": "folder", "source": name, "owners": [name], "size_bytes": moved, "kind": "folder"})
                             result["bytes"] += moved
-                            self._log(f"{item}: 写入 {moved / 1024**3:.2f} GB")
+                            self._log(f"{item}: 写入 {moved / 1024**3:.2f} GB，用时 {_dur(time.time() - t0)}")
                         if rc == 23:
                             self._log(f"{item}: 部分文件无法复制（权限或文件名问题），已跳过", "error")
 
+                self.detail = {}
                 self._set("回收母盘已删除文件的空间（TRIM）", 0.84)
                 self._log(bm.trim())
                 copied_ok = True
@@ -814,6 +907,7 @@ class MergeRunner:
             result["errors"].append(friendly_errors.explain(str(e)))
             self._log(str(e), "error")
         finally:
+            self.detail = {}
             for sn in snaps.values():
                 try:
                     import safety
