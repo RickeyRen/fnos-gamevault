@@ -234,6 +234,8 @@ export interface GameInstance {
 export interface Game {
   key: string;
   appid: string;
+  /** 后端查到的 Steam 封面真实地址；没有就按 AppID 拼老地址 */
+  cover?: string;
   name: string;
   platform: string;
   size_bytes: number;

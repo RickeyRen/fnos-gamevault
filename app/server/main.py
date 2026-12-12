@@ -14,7 +14,7 @@ import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, quote, urlparse
 
 SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +31,7 @@ import system_check
 import volume_ops
 from clone_orchestrator import CloneOrchestrator
 from game_scanner import scan_all_volumes
+from steam_art import Covers, attach
 from iscsi_manager import IscsiManager
 from merge_engine import MergeRunner, fix_clone_identity, format_ntfs, preview_from_library
 from metrics_collector import MetricsCollector
@@ -108,6 +109,30 @@ _scan_lock = threading.Lock()
 _scan_running = False
 
 
+def _fill_covers(report: Optional[Dict[str, Any]]) -> bool:
+    """给游戏库报告补上封面真实地址（见 steam_art）；查询失败不影响扫描结果。"""
+    if not report:
+        return False
+    try:
+        cv = Covers(store.get_setting, store.set_setting)
+        cv.refresh(str(g.get("appid") or "") for g in report.get("games", []) or [])
+        cv.save()
+        return attach(report, cv)
+    except Exception as e:  # noqa: BLE001
+        store.log_audit("game_scan", "covers", "error", str(e))
+        return False
+
+
+def _fill_cached_covers() -> None:
+    """启动时：已有的游戏库报告如果缺封面，在后台补一次，不用等下次扫描。"""
+    def _worker() -> None:
+        lib = store.get_scan_cache("library")
+        if lib and _fill_covers(lib) and not _scan_running:
+            store.set_scan_cache(lib, "library")
+
+    threading.Thread(target=_worker, name="gv-covers", daemon=True).start()
+
+
 def _trigger_async_scan() -> bool:
     global _scan_running
     with _scan_lock:
@@ -121,6 +146,7 @@ def _trigger_async_scan() -> bool:
             roles = store.get_volume_roles()
             st = storage.get_unified_storage(roles)
             report = scan_all_volumes(st["volumes"])
+            _fill_covers(report)
             store.set_scan_cache(report, "library")
             store.log_audit("game_scan", "all_volumes", "ok", f"扫描完成，共识别 {report['summary']['total_unique_games']} 款游戏")
         except Exception as e:
@@ -1413,7 +1439,8 @@ def main() -> None:
     threading.Thread(target=_reconcile_loop, name="gv-reconcile", daemon=True).start()
     threading.Thread(target=_merge_loop, name="gv-merge-sched", daemon=True).start()
     # Kick off initial game scan in background on startup
-    _trigger_async_scan()
+    if not _trigger_async_scan():
+        _fill_cached_covers()  # 合并中不能扫描：至少把旧报告的封面补上
 
     server = ThreadingHTTPServer(("0.0.0.0", PORT), GameVaultHandler)
     server.daemon_threads = True

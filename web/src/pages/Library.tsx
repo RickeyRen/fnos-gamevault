@@ -183,7 +183,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                           <Gamepad2 size={17} strokeWidth={1.6} />
                           {g.appid && (
                             <img
-                              src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`}
+                              src={g.cover || `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`}
                               alt=""
                               loading="lazy"
                               crossOrigin="anonymous"
