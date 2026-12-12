@@ -1,3 +1,5 @@
+import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
+import { Switch } from "../components/liquid-glass/controls/Switch";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, ArrowUp, CheckCircle2, ChevronDown, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,7 +12,7 @@ import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
 import { Modal } from "../ui/overlay";
 import { SafetyCard } from "../ui/BaseSafety";
-import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, inputCls, spring } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, inputCls } from "../ui/core";
 
 export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const toast = useToast();
@@ -383,14 +385,7 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
       <CardTitle
         sub="有人电脑开着也照常合并，不打断 TA"
         right={
-          <button
-            role="switch"
-            aria-checked={schedule.enabled}
-            onClick={() => onChange(!schedule.enabled, schedule.hour)}
-            className={cn("relative h-[31px] w-[51px] rounded-full transition-colors", schedule.enabled ? "bg-green" : "bg-fill ring-1 ring-sep")}
-          >
-            <motion.span layout transition={spring} className="absolute top-[2px] h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,.25)]" style={{ left: schedule.enabled ? 22 : 2 }} />
-          </button>
+          <Switch label="" color="#30d158" checked={schedule.enabled} onChange={(v) => onChange(v, schedule.hour)} />
         }
       >
         <span className="flex items-center gap-2">
@@ -413,13 +408,7 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
         <span className="text-[13px] text-label-2">开始</span>
       </div>
       <label className={cn("mt-3 flex items-start gap-2 text-[12.5px] transition-opacity", !schedule.enabled && "opacity-40")}>
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          disabled={!schedule.enabled}
-          checked={schedule.update_idle !== false}
-          onChange={(e) => onChange(schedule.enabled, schedule.hour, e.target.checked)}
-        />
+        <Checkbox label="" size="sm" disabled={!schedule.enabled} checked={schedule.update_idle !== false} onChange={(v) => onChange(schedule.enabled, schedule.hour, v)} />
         <span>
           常开的电脑：夜里空闲 30 分钟以上时也更新它的游戏盘
           <span className="block text-label-2">会断开它的游戏盘约 2 分钟再自动接回；不勾就等它关机后再更新</span>

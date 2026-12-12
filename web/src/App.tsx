@@ -1,3 +1,5 @@
+import { Switch } from "./components/liquid-glass/controls/Switch";
+import { GlassCard } from "./components/liquid-glass";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -147,7 +149,7 @@ export default function App() {
             <span className="font-medium">专业模式</span>
             <span className="block text-[11px] text-label-2">{pro ? "显示全部技术细节" : "只显示日常要用的"}</span>
           </span>
-          <input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" checked={pro} onChange={(e) => setPro(e.target.checked)} />
+          <Switch label="" size="sm" checked={pro} onChange={setPro} />
         </label>
         <Segmented<ThemeMode>
           id="theme"
@@ -165,12 +167,12 @@ export default function App() {
   );
 
   return (
-    <div className="wash min-h-dvh">
+    <div className="wash min-h-dvh overflow-x-clip">
       {/* 桌面：悬浮玻璃侧栏 */}
-      <aside className="glass-strong fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</aside>
+      <GlassCard tint={0.7} className="!fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</GlassCard>
 
       {/* 手机：顶栏 + 抽屉 */}
-      <header className="glass-strong sticky top-0 z-30 flex h-14 items-center gap-3 px-4 lg:hidden">
+      <GlassCard tint={0.75} className="!sticky top-0 z-30 flex h-14 items-center gap-3 rounded-none px-4 lg:hidden">
         <button onClick={() => setDrawer(true)} className="grid h-9 w-9 place-items-center rounded-full bg-fill" aria-label="打开菜单">
           <Menu size={18} />
         </button>
@@ -178,13 +180,13 @@ export default function App() {
         <div className="ml-auto">
           <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
         </div>
-      </header>
+      </GlassCard>
       <AnimatePresence>
         {drawer && (
           <>
             <motion.div className="fixed inset-0 z-40 bg-black/30 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDrawer(false)} />
             <motion.aside
-              className="glass-strong fixed top-2 bottom-2 left-2 z-50 w-[248px] rounded-[26px] lg:hidden"
+              className="fixed top-2 bottom-2 left-2 z-50 w-[248px] lg:hidden"
               initial={{ x: -280 }}
               animate={{ x: 0, transition: spring }}
               exit={{ x: -280, transition: { duration: 0.2 } }}
@@ -192,7 +194,7 @@ export default function App() {
               <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭菜单">
                 <X size={16} />
               </button>
-              {sidebar}
+              <GlassCard tint={0.8} className="h-full rounded-[26px]">{sidebar}</GlassCard>
             </motion.aside>
           </>
         )}

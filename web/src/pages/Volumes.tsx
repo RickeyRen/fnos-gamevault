@@ -1,3 +1,4 @@
+import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AnimatePresence, motion } from "motion/react";
 import { Download, Link2, Link2Off, Maximize2, Pencil, Plus, RotateCcw, ShieldCheck, Terminal, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -417,7 +418,7 @@ function RefreshModal({ vol, all, targets, onClose }: { vol?: Volume; all: Volum
         <Row k="连接状态" v={online ? <span className="text-orange-ink">在线：{t!.active_clients.map((c) => c.client_ip).join("、")}</span> : "无人连接"} />
         {online && (
           <label className="flex items-center gap-2 rounded-[12px] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-3 py-2.5">
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+            <Checkbox label="" size="sm" color="#ff3b30" checked={force} onChange={setForce} />
             我知道对方会掉盘，强制执行
           </label>
         )}
@@ -487,7 +488,7 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
         </Field>
         )}
         {pro && <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
-          <input type="checkbox" className="mt-0.5" checked={clean} onChange={(e) => setClean(e.target.checked)} />
+          <Checkbox label="" size="sm" checked={clean} onChange={setClean} />
           <span>
             清理这台 NAS 上旧的飞牛 iSCSI 自动连接
             <span className="block text-[12px] text-label-2">从飞牛自带 iSCSI 迁移过来、旧盘已删除时才勾；还在用飞牛 iSCSI 的盘不要勾</span>
@@ -602,7 +603,7 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
           <div className="text-[12px] text-label-2">Windows 电脑的标识在「iSCSI 发起程序 → 配置 → 发起程序名称」，一般是 iqn.1991-05.com.microsoft:电脑名。</div></>}
         </div>
         <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
-          <input type="checkbox" className="mt-0.5" disabled={list.length === 0} checked={chap && list.length > 0} onChange={(ev) => setChap(ev.target.checked)} />
+          <Checkbox label="" size="sm" disabled={list.length === 0} checked={chap && list.length > 0} onChange={setChap} />
           <span>
             再加一道连接密码（CHAP，推荐）
             <span className="block text-[12px] text-label-2">密码由 GameVault 生成并写进连接脚本。开启后已连着的电脑不受影响，但下次重连需要新脚本：保存后重新下载连接脚本，在玩家电脑上运行一次。</span>

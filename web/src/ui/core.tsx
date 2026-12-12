@@ -1,7 +1,8 @@
-import { animate, motion, useMotionValue, useTransform, type HTMLMotionProps } from "motion/react";
+import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { humanError } from "../lib/errors";
-import { forwardRef, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../lib/format";
+import { GlassButton, GlassCard, GlassTabs } from "../components/liquid-glass";
 
 /* ---------- 动效预设：苹果式弹簧 ---------- */
 export const spring = { type: "spring", stiffness: 380, damping: 32, mass: 0.8 } as const;
@@ -16,24 +17,29 @@ export const rise = {
   show: { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", transition: softSpring },
 };
 
-/* ---------- 玻璃卡片 ---------- */
-type CardProps = HTMLMotionProps<"div"> & { strong?: boolean; hover?: boolean; pad?: boolean };
-export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
-  { className, strong, hover, pad = true, children, ...rest },
-  ref,
-) {
+/* ---------- 玻璃卡片：Liquid Glass 的 GlassCard（WebGL 折射玻璃） ---------- */
+// GlassCard 不转发 ref，也不能套 motion：入场动画交给库自己的玻璃，悬停上浮用 CSS
+type CardProps = Omit<HTMLAttributes<HTMLDivElement>, "onAnimationStart" | "onDrag" | "onDragStart" | "onDragEnd"> & {
+  strong?: boolean;
+  hover?: boolean;
+  pad?: boolean;
+  // 旧代码里给 motion 的属性，忽略
+  initial?: unknown;
+  animate?: unknown;
+  transition?: unknown;
+  variants?: unknown;
+};
+export function Card({ className, strong, hover, pad = true, children, initial: _i, animate: _a, transition: _t, variants: _v, ...rest }: CardProps) {
   return (
-    <motion.div
-      ref={ref}
-      variants={rise}
-      whileHover={hover ? { y: -3, transition: spring } : undefined}
-      className={cn(strong ? "glass-strong" : "glass", "rounded-[26px]", pad && "p-5", className)}
+    <GlassCard
+      tint={strong ? 0.9 : undefined}
+      className={cn("rounded-[26px]", pad && "p-5", hover && "transition-transform duration-300 hover:-translate-y-[3px]", className)}
       {...rest}
     >
       {children}
-    </motion.div>
+    </GlassCard>
   );
-});
+}
 
 export function CardTitle({ children, right, sub }: { children: ReactNode; right?: ReactNode; sub?: ReactNode }) {
   return (
@@ -74,39 +80,52 @@ export function Stat({ value, unit, decimals = 0, size = 32, className }: { valu
   );
 }
 
-/* ---------- 按钮 ---------- */
+/* ---------- 按钮：Liquid Glass 的 GlassButton ---------- */
 type BtnVariant = "primary" | "secondary" | "ghost" | "danger";
-const btnStyles: Record<BtnVariant, string> = {
-  primary:
-    "text-white bg-[linear-gradient(180deg,#3d8bff,#0a66d8)] shadow-[inset_0_1px_0_rgba(255,255,255,.45),0_4px_14px_rgba(10,102,216,.32)]",
-  secondary: "glass text-label",
-  ghost: "text-accent-ink hover:bg-fill",
-  danger: "text-white bg-[linear-gradient(180deg,#ff6259,#e5281d)] shadow-[inset_0_1px_0_rgba(255,255,255,.4),0_4px_14px_rgba(229,40,29,.3)]",
-};
-type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onAnimationStart" | "onDrag" | "onDragStart" | "onDragEnd"> & {
+type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: BtnVariant;
   size?: "sm" | "md";
   icon?: ReactNode;
   loading?: boolean;
 };
 export function Button({ variant = "secondary", size = "md", icon, loading, className, children, disabled, ...rest }: BtnProps) {
+  // ghost 是文字链接式的轻按钮，用在卡片角落，不套玻璃（库的建议：密集处只给关键操作用玻璃）
+  if (variant === "ghost") {
+    return (
+      <button
+        disabled={disabled || loading}
+        className={cn(
+          "inline-flex select-none items-center justify-center gap-1.5 rounded-full font-semibold whitespace-nowrap text-accent-ink transition-colors hover:bg-fill disabled:opacity-45",
+          size === "sm" ? "h-8 px-3 text-[12.5px]" : "h-9 px-4 text-[13px]",
+          className,
+        )}
+        {...rest}
+      >
+        {loading ? <Spinner /> : icon}
+        {children}
+      </button>
+    );
+  }
+  const tinted = variant === "primary" || variant === "danger";
   return (
-    <motion.button
-      whileTap={{ scale: 0.96 }}
-      whileHover={{ scale: disabled ? 1 : 1.02 }}
-      transition={spring}
+    <GlassButton
+      material={tinted ? "tinted" : "clear"}
+      size={size === "sm" ? "sm" : "md"}
+      icon={loading ? <Spinner /> : icon}
+      iconPosition="start"
       disabled={disabled || loading}
       className={cn(
-        "inline-flex select-none items-center justify-center gap-1.5 rounded-full font-semibold whitespace-nowrap disabled:opacity-45",
-        size === "sm" ? "h-8 px-3 text-[12.5px]" : "h-9 px-4 text-[13px]",
-        btnStyles[variant],
+        "font-semibold whitespace-nowrap disabled:opacity-45",
+        size === "sm" ? "text-[12.5px]" : "text-[13px]",
+        variant === "primary" && "bg-[#0a84ff] text-white",
+        variant === "danger" && "bg-[#ff3b30] text-white",
         className,
       )}
-      {...rest}
+      {...(rest as object)}
+      onClick={rest.onClick as never}
     >
-      {loading ? <Spinner /> : icon}
       {children}
-    </motion.button>
+    </GlassButton>
   );
 }
 
@@ -118,32 +137,17 @@ export const Spinner = ({ className }: { className?: string }) => (
   />
 );
 
-/* ---------- 分段控件（选中胶囊带共享布局动画） ---------- */
+/* ---------- 分段控件：Liquid Glass 的 GlassTabs（选中处是一块会移动的透镜） ---------- */
 export function Segmented<T extends string>({ value, onChange, options, id, size = "md" }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; id: string; size?: "sm" | "md" }) {
   return (
-    <div role="tablist" className="glass inline-flex rounded-full p-[3px]">
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <button
-            key={o.value}
-            role="tab"
-            aria-selected={on}
-            onClick={() => onChange(o.value)}
-            className={cn("relative rounded-full font-medium transition-colors", size === "sm" ? "h-7 px-3 text-[12px]" : "h-[30px] px-3.5 text-[13px]", on ? "text-label" : "text-label-2 hover:text-label")}
-          >
-            {on && (
-              <motion.span
-                layoutId={`seg-${id}`}
-                transition={spring}
-                className="absolute inset-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.14)] dark:bg-white/18 dark:shadow-[inset_0_1px_0_rgba(255,255,255,.18)]"
-              />
-            )}
-            <span className="relative">{o.label}</span>
-          </button>
-        );
-      })}
-    </div>
+    <GlassTabs<T>
+      aria-label={id}
+      size={size === "sm" ? "sm" : "md"}
+      value={value}
+      onValueChange={onChange}
+      options={options}
+      highlightClassName="bg-white dark:bg-white/20"
+    />
   );
 }
 

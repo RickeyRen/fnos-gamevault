@@ -1,3 +1,4 @@
+import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Monitor, PartyPopper, Plus, RefreshCw, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -554,12 +555,11 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
       )}
 
       <label className="flex items-start gap-2.5">
-        <input
-          type="checkbox"
-          className="mt-1"
+        <Checkbox
+          label=""
+          size="sm"
           checked={!!auto}
-          onChange={async (e) => {
-            const v = e.target.checked;
+          onChange={async (v) => {
             setAuto(v);
             // 保留用户在「合并」页选的时间，不要每次都改回 4 点
             await api.mergeSchedule({ enabled: v, hour }).catch((err: Error) => {
