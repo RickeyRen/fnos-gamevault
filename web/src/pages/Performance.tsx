@@ -185,7 +185,7 @@ function Bench() {
     api
       .benchmarks()
       .then((r) => {
-        setItems(r.items);
+        setItems(r.items ?? []);
         setRunning(r.running);
         setStatus(r.status);
       })
