@@ -1,8 +1,8 @@
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { Switch } from "../components/liquid-glass/controls/Switch";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, ArrowUp, CheckCircle2, ChevronDown, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
@@ -312,68 +312,123 @@ function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNu
   );
 }
 
-/* ---------- 流程示意：克隆 → 母盘 → 克隆 ---------- */
+/* ---------- 流程示意：各自的游戏盘 → 母盘 → 新的游戏盘 ---------- */
+const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
+type StepState = "idle" | "active" | "done";
+
 function FlowCard({ base, clones, running, progress }: { base: string; clones: { name: string; owner: string }[]; running: boolean; progress: number }) {
   const [pro] = useProMode();
-  const colors = ["#0a84ff", "#ff375f", "#30d158", "#bf5af2"];
+  // 进度 86% 之前在收游戏，之后在给每人换新盘（和后端的阶段划分一致）
+  const s1: StepState = running ? (progress < 0.86 ? "active" : "done") : "idle";
+  const s2: StepState = running && progress >= 0.86 ? "active" : "idle";
+  const people = clones.map((c, i) => ({ key: c.name, label: c.owner || c.name, color: PLAYER_COLORS[i % PLAYER_COLORS.length] }));
   return (
     <Card>
-      <CardTitle sub="① 把每个人新装的游戏收进母盘　② 每人换上新母盘复制的游戏盘">合并流程</CardTitle>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 py-4">
-        <div className="flex flex-col gap-2">
-          {clones.map((c, i) => (
-            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="自己装了新游戏" />
-          ))}
-        </div>
-        <Flow on={running && progress < 0.86} />
-        <motion.div animate={running ? { scale: [1, 1.04, 1] } : {}} transition={{ repeat: Infinity, duration: 1.6 }} className="flex flex-col items-center gap-2 rounded-[22px] bg-[linear-gradient(145deg,color-mix(in_srgb,#ff9f0a_22%,transparent),color-mix(in_srgb,#ff375f_14%,transparent))] px-3 py-5 text-center">
-          <div className="grid h-11 w-11 place-items-center rounded-[14px] bg-[linear-gradient(145deg,#ff9f0a,#ff375f)] text-white shadow-lg">
-            <HardDrive size={20} />
-          </div>
-          <div className="text-[13.5px] font-semibold">母盘</div>
-          <div className="max-w-full whitespace-nowrap text-[11px] text-label-2 @pmd:truncate">{pro ? base : "全家共享"}</div>
-        </motion.div>
-        <Flow on={running && progress >= 0.86} />
-        <div className="flex flex-col gap-2">
-          {clones.map((c, i) => (
-            <Node key={c.name} color={colors[i % colors.length]} title={c.owner || c.name} sub="能玩全家所有游戏" />
-          ))}
-        </div>
+      <CardTitle sub={running ? (s2 === "active" ? "第 2 步：给每人换上新的游戏盘" : "第 1 步：把新装的游戏收进母盘") : "每次合并分两步，全自动完成"}>合并流程</CardTitle>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-1.5 pt-2 @psm:gap-2">
+        <Stage tone={s1 === "active" ? "accent" : "plain"} visual={<Avatars people={people} />} title="各自的盘" sub={people.length ? "自己新装的游戏" : "还没有玩家"} />
+        <Link state={s1} />
+        <Stage
+          tone={running ? "orange" : "plain"}
+          visual={
+            <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-[linear-gradient(145deg,#ff9f0a,#ff6b2c)] text-white shadow-[0_6px_16px_rgba(255,140,20,.28)]">
+              <HardDrive size={20} />
+            </span>
+          }
+          title="母盘"
+          sub={pro && base ? base : "全家共享一份"}
+          pulse={running}
+        />
+        <Link state={s2} />
+        <Stage tone={s2 === "active" ? "accent" : "plain"} visual={<Avatars people={people} fresh />} title="新的盘" sub="能玩全家的游戏" />
       </div>
-      {running && (
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1"><Bar pct={progress * 100} h={6} color="linear-gradient(90deg,#ff9f0a,#ff375f)" /></div>
-          <span className="shrink-0 text-[13px] font-semibold tnum">{Math.round(progress * 100)}%</span>
-        </div>
-      )}
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <StepPill n={1} state={s1} text="收进母盘" />
+        <StepPill n={2} state={s2} text="换上新盘" />
+      </div>
     </Card>
   );
 }
 
-function Node({ color, title, sub }: { color: string; title: string; sub: string }) {
+function Stage({ tone, visual, title, sub, pulse }: { tone: "plain" | "accent" | "orange"; visual: ReactNode; title: string; sub: string; pulse?: boolean }) {
   return (
-    // 手机宽度：头像在上、名字在下、不显示说明，五列才放得下
-    <div className="flex min-w-0 flex-col items-center gap-1 rounded-[16px] bg-fill px-2 py-2 @pmd:flex-row @pmd:gap-2.5 @pmd:px-3 @pmd:py-2.5">
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: color }}>
-        <User size={15} />
-      </span>
-      <div className="min-w-0 max-w-full text-center @pmd:text-left">
-        <div className="truncate text-[12px] font-semibold @pmd:text-[13px]">{title}</div>
-        <div className="hidden truncate text-[11px] text-label-2 @pmd:block">{sub}</div>
+    <div
+      className={cn(
+        "relative flex min-w-0 flex-col items-center justify-center gap-2 rounded-[18px] border px-1.5 py-4 text-center transition-colors duration-500 @psm:px-3",
+        tone === "accent" && "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)]",
+        tone === "orange" && "border-[color-mix(in_srgb,var(--orange)_35%,transparent)] bg-[color-mix(in_srgb,var(--orange)_7%,transparent)]",
+        tone === "plain" && "border-sep bg-fill/40",
+      )}
+    >
+      {pulse && <motion.span className="pointer-events-none absolute inset-0 rounded-[18px] ring-2 ring-orange/40" animate={{ opacity: [0, 1, 0] }} transition={{ repeat: Infinity, duration: 2.2 }} />}
+      <div className="flex h-11 items-center">{visual}</div>
+      <div className="w-full min-w-0">
+        <div className="truncate text-[12.5px] font-semibold @psm:text-[13px]">{title}</div>
+        <div className="mt-0.5 line-clamp-2 break-all text-[11px] leading-snug text-label-2 @psm:text-[11.5px]" title={sub}>{sub}</div>
       </div>
     </div>
   );
 }
 
-function Flow({ on }: { on: boolean }) {
+/** 玩家头像叠在一起；没有玩家时显示一个占位图标 */
+function Avatars({ people, fresh }: { people: { key: string; label: string; color: string }[]; fresh?: boolean }) {
+  if (!people.length)
+    return (
+      <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-fill text-label-2">
+        <User size={19} />
+      </span>
+    );
+  const shown = people.slice(0, 3);
   return (
-    <div className="relative flex w-10 items-center justify-center text-label-3 @psm:w-16">
-      <div className="h-[2px] w-full rounded-full bg-sep" />
-      {on &&
-        [0, 1, 2].map((i) => (
-          <motion.span key={i} className="absolute left-0 h-2 w-2 rounded-full bg-orange" initial={{ x: 0, opacity: 0 }} animate={{ x: ["0%", "500%"], opacity: [0, 1, 0] }} transition={{ repeat: Infinity, duration: 1.2, delay: i * 0.4 }} />
-        ))}
-      <ArrowRight size={16} className="absolute -right-1" />
+    <div className="flex items-center">
+      {shown.map((p, i) => (
+        <span
+          key={p.key}
+          title={p.label}
+          className={cn("grid h-7 w-7 place-items-center rounded-full text-[11.5px] font-bold text-white ring-2 ring-[var(--card)] @psm:h-9 @psm:w-9 @psm:text-[13.5px]", i > 0 && "-ml-2 @psm:-ml-2.5")}
+          style={{ background: p.color, zIndex: shown.length - i }}
+        >
+          {p.label.slice(0, 1).toUpperCase()}
+        </span>
+      ))}
+      {people.length > shown.length && (
+        <span className="-ml-2 grid h-7 w-7 place-items-center rounded-full bg-fill-2 text-[10.5px] @psm:-ml-2.5 @psm:h-9 @psm:w-9 @psm:text-[11.5px] font-semibold text-label ring-[2.5px] ring-[var(--card)]">+{people.length - shown.length}</span>
+      )}
+      {fresh && (
+        <span className="-ml-2 grid h-[18px] w-[18px] translate-y-3 place-items-center rounded-full bg-green text-white ring-2 ring-[var(--card)]" style={{ zIndex: 9 }}>
+          <CheckCircle2 size={12} strokeWidth={2.6} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** 两个阶段之间的连线：进行中时有一段光流过去，完成后变绿 */
+function Link({ state }: { state: StepState }) {
+  return (
+    <div className="relative flex w-5 items-center @psm:w-12">
+      <div className={cn("relative h-[3px] w-full overflow-hidden rounded-full", state === "done" ? "bg-green" : "bg-sep")}>
+        {state === "active" && (
+          <motion.span
+            className="absolute inset-y-0 w-1/2 rounded-full bg-[linear-gradient(90deg,transparent,var(--accent),transparent)]"
+            animate={{ left: ["-50%", "100%"] }}
+            transition={{ repeat: Infinity, duration: 1.1, ease: "easeInOut" }}
+          />
+        )}
+      </div>
+      <ChevronRight size={14} strokeWidth={2.4} className={cn("absolute -right-1.5 hidden @psm:block", state === "done" ? "text-green" : state === "active" ? "text-accent" : "text-label-3")} />
+    </div>
+  );
+}
+
+function StepPill({ n, state, text }: { n: number; state: StepState; text: string }) {
+  return (
+    <div className={cn("flex items-center gap-2 rounded-full px-3 py-2 text-[12.5px] font-medium", state === "active" ? "bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-accent" : state === "done" ? "bg-[color-mix(in_srgb,var(--green)_12%,transparent)] text-green-ink" : "bg-fill/60 text-label-2")}>
+      <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold", state === "active" ? "bg-accent text-white" : state === "done" ? "bg-green text-white" : "bg-fill-2 text-label-2")}>
+        {state === "done" ? <Check size={12} strokeWidth={3} /> : state === "active" ? <Spinner className="!h-3 !w-3 !border-white/40 !border-t-white" /> : n}
+      </span>
+      <span className="truncate">{text}</span>
+      <span className="ml-auto shrink-0 text-[11.5px] opacity-80">{state === "active" ? "进行中" : state === "done" ? "完成" : ""}</span>
     </div>
   );
 }

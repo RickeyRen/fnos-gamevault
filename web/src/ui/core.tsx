@@ -86,12 +86,31 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 export function Button({ variant = "secondary", size = "md", icon, loading, className, children, disabled, ...rest }: BtnProps) {
   const tinted = variant === "primary" || variant === "danger";
-  const ghost = variant === "ghost";
+  const ic = loading ? <Spinner /> : icon;
+  // 主按钮用玻璃；次要按钮放在实心卡片上，玻璃只会变成一个鼓起的灰泡，所以用扁平的浅底
+  if (!tinted) {
+    return (
+      <button
+        type="button"
+        disabled={disabled || loading}
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-semibold outline-none transition-[background-color,transform,opacity] duration-150 active:scale-[.97] disabled:pointer-events-none disabled:opacity-45 focus-visible:ring-2 focus-visible:ring-accent/50",
+          size === "sm" || variant === "ghost" ? "h-8 px-3.5 text-[12.5px]" : "h-9 px-4 text-[13px]",
+          variant === "ghost" ? "text-accent hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]" : "bg-fill text-label hover:bg-fill-2",
+          className,
+        )}
+        {...rest}
+      >
+        {ic && <span className="flex shrink-0 [&>svg]:h-[15px] [&>svg]:w-[15px]">{ic}</span>}
+        {children}
+      </button>
+    );
+  }
   return (
     <GlassButton
-      material={tinted ? "tinted" : "clear"}
-      size={size === "sm" || ghost ? "sm" : "md"}
-      icon={loading ? <Spinner /> : icon}
+      material="tinted"
+      size={size === "sm" ? "sm" : "md"}
+      icon={ic}
       iconPosition="start"
       disabled={disabled || loading}
       className={cn(
@@ -99,7 +118,6 @@ export function Button({ variant = "secondary", size = "md", icon, loading, clas
         size === "sm" ? "text-[12.5px]" : "text-[13px]",
         variant === "primary" && "bg-[#0a84ff] text-white",
         variant === "danger" && "bg-[#ff3b30] text-white",
-        ghost && "text-[#0a84ff] dark:text-[#409cff]",
         className,
       )}
       {...(rest as object)}
@@ -264,7 +282,7 @@ export function Select({ value, onChange, options, placeholder, disabled, classN
 }) {
   return (
     <GlassSelect
-      className={cn("w-full [&>*:first-child:empty]:hidden", className)}
+      className={cn("flat-trigger w-full [&>*:first-child:empty]:hidden [&_[data-glass-host]]:!h-10 [&_[data-glass-host]]:!border-transparent [&_[data-glass-host]]:!bg-fill [&_[data-glass-host]]:!text-[14px] [&_[data-glass-host]:hover]:!bg-fill-2", className)}
       value={value ?? null}
       onValueChange={(v) => v != null && onChange(v)}
       label={null}

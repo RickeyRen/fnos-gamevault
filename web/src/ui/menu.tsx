@@ -23,7 +23,7 @@ export function MoreMenu({ items, label = "更多操作" }: { items: MenuItem[];
   if (!items.length) return null;
   return (
     <GlassDropdownMenu>
-      <GlassDropdownMenuTrigger aria-label={label} title={label} className="!size-9 !px-0">
+      <GlassDropdownMenuTrigger aria-label={label} title={label} className="flat-trigger !size-9 !px-0 !border-transparent !bg-fill hover:!bg-fill-2">
         <MoreHorizontal size={16} />
       </GlassDropdownMenuTrigger>
       <GlassDropdownMenuContent align="end" className="min-w-[220px]">

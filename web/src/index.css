@@ -188,3 +188,9 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 下拉和「⋯」菜单的触发按钮放在实心卡片上：平时不画玻璃（否则是一团灰/黑泡），
+   展开时库的玻璃画布再出现，从按钮长成菜单 */
+:is(.flat-trigger[data-glass-host], .flat-trigger [data-glass-host]):not([aria-expanded="true"]) > canvas {
+  visibility: hidden;
+}
