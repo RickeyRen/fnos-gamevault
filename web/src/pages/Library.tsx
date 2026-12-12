@@ -339,14 +339,21 @@ function GameTile({ g, i, onOpen }: { g: Game; i: number; onOpen: () => void }) 
         <div className="truncate text-[11.5px] text-label-2">
           {[g.genres?.slice(0, 2).join(" · "), fmtBytes(g.size_bytes)].filter(Boolean).join(" · ")}
         </div>
-        {g.last_played && g.last_player ? (
+        {g.last_played ? (
           <div className="truncate text-[11.5px] text-label-3">
-            {g.last_player} · {fmtWhen(g.last_played)}
+            {/* 记录在母盘上时（从旧盘合并来的）不知道是谁玩的，只写时间 */}
+            {playedBy(g) ? `${playedBy(g)} · ${fmtWhen(g.last_played)}` : `${fmtWhen(g.last_played)}有人玩过`}
           </div>
         ) : null}
       </div>
     </motion.button>
   );
+}
+
+/** 最近是谁玩的：记录在母盘上就不知道是谁 */
+function playedBy(g: Game): string | null {
+  const ins = g.instances.find((i) => (i.last_played || 0) === g.last_played);
+  return ins && ins.role !== "base" ? g.last_player ?? null : null;
 }
 
 /** 一条提醒卡：图标 + 一句话 + 几张封面，点了只看这些游戏 */
