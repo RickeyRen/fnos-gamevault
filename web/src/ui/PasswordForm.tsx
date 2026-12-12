@@ -44,16 +44,9 @@ export function PasswordForm({ onDone }: { onDone?: () => void }) {
 
   return (
     <div className="grid gap-3">
-      <div className="text-[12.5px] leading-relaxed text-label-2">
-        {admin ? (
-          <>
-            你现在是从飞牛桌面打开的，飞牛已经确认你是管理员，{isSet ? "改密码不用填当前密码" : "直接设一个就行"}。
-            这个密码只在用浏览器直接访问 <b className="text-label">http://NAS 的 IP:18868</b> 时需要（比如在手机、别的电脑上，或飞牛桌面打不开时）。
-          </>
-        ) : (
-          <>修改后其他浏览器需要重新登录。忘记密码：从飞牛桌面打开 GameVault 可以直接重设，或在飞牛「应用中心 → GameVault → 设置」里重置。</>
-        )}
-      </div>
+      {!admin && (
+        <div className="text-[12.5px] leading-relaxed text-label-2">改完后其他浏览器要重新登录。忘了密码：从飞牛桌面打开这里重设。</div>
+      )}
       {needOld && (
         <Field label="当前密码">
           <Input type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />

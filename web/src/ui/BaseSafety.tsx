@@ -52,10 +52,10 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
 
   return (
     <Card>
-      <CardTitle sub="错误一旦写进母盘，每次重建都会带给所有玩家。合并前自动留还原点，也可以随时给母盘做体检">母盘安全</CardTitle>
+      <CardTitle>母盘安全</CardTitle>
       <div className="grid gap-3 @pxl:grid-cols-2">
         {/* 还原点 */}
-        <Section icon={<History size={17} />} title="还原点" sub="每次合并写母盘之前自动建立，只保留最近一份">
+        <Section icon={<History size={17} />} title="还原点" sub="合并前自动建立">
           {rp ? (
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-[11rem] flex-1 text-[13px]">
@@ -75,7 +75,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
         </Section>
 
         {/* 母盘体检 */}
-        <Section icon={<Stethoscope size={17} />} title="母盘体检" sub="复制一份母盘，借一台玩家电脑用 Windows 自带的磁盘检查查一遍；母盘本身不动">
+        <Section icon={<Stethoscope size={17} />} title="母盘体检" sub="借一台玩家电脑检查，母盘不动">
           {st === "waiting" || st === "running" ? (
             <div className="grid gap-2.5 text-[13px]">
               {st === "running" ? (
@@ -123,7 +123,6 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
                   开始体检
                 </Button>
               </div>
-              <div className="text-[12px] text-label-2">建议每次大合并之后做一次；合并刚完成、大家还没开始玩时最合适。</div>
             </div>
           )}
         </Section>

@@ -85,9 +85,9 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
     const tuned = !!(tuning && ringOk && sysOk);
     return (
       <Page>
-        <PageHeader title="连接" sub="看谁的电脑连上了游戏盘；没连上的，下载连接脚本到那台电脑上运行" />
+        <PageHeader title="连接" />
         <Card>
-          <CardTitle sub="玩家电脑开机后会自动连上自己的游戏盘">玩家电脑</CardTitle>
+          <CardTitle>玩家电脑</CardTitle>
           {players.length === 0 ? (
             <Empty title="还没有玩家">
               <Button variant="primary" onClick={() => go("volumes")}>
@@ -108,10 +108,10 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
                       <div className="truncate text-[14px] font-semibold">{friendlyName(v)}</div>
                       <div className="text-[12.5px] text-label-2">
                         {ips.length
-                          ? `已连上 · 电脑 ${ips.join("、")}${rate > 0.5 ? ` · 正在读写 ${fmtRate(rate)}` : ""}`
+                          ? `${ips.join("、")}${rate > 0.5 ? ` · ${fmtRate(rate)}` : ""}`
                           : t
-                            ? "没连上：那台电脑关机了，或者还没运行过连接脚本"
-                            : "还没开放给玩家电脑"}
+                            ? "未连接"
+                            : "未开放"}
                       </div>
                     </div>
                     {t ? (
@@ -132,14 +132,14 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
           )}
         </Card>
         <Card>
-          <CardTitle sub="游戏加载有多快，主要看 NAS 和玩家电脑之间的网络">网络</CardTitle>
+          <CardTitle>网络</CardTitle>
           <div className="grid gap-2.5 text-[13px]">
             <div className="flex items-center gap-2">
               <Network size={15} className="text-label-2" />
               {speed ? (
                 <span>
                   NAS 网口 <b>{speed >= 1000 ? `${speed / 1000} Gb/s` : `${speed} Mb/s`}</b>：
-                  {speed >= 10000 ? "万兆，游戏加载接近本地固态硬盘" : speed >= 2500 ? "2.5G，比大多数机械硬盘快" : "千兆，最快约 110 MB/s，大游戏首次加载会慢一些"}
+                  {speed >= 10000 ? "很快" : speed >= 2500 ? "够用" : "偏慢，大游戏首次加载会慢"}
                 </span>
               ) : (
                 <span className="text-label-2">网口速度读不到（不影响使用）</span>
@@ -147,7 +147,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {tuned ? <CheckCircle2 size={15} className="text-green" /> : <SlidersHorizontal size={15} className="text-label-2" />}
-              <span className="flex-1">{tuned ? "网络参数已优化" : "可以一键优化网络参数，让大文件传输更快（安全，NAS 重启后要再点一次）"}</span>
+              <span className="flex-1">{tuned ? "网络参数已优化" : "网络参数未优化"}</span>
               {!tuned && (
                 <Button size="sm" loading={applying} disabled={!tuning} onClick={apply}>
                   一键优化
@@ -156,7 +156,6 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
             </div>
           </div>
         </Card>
-        <div className="px-2 text-[12px] text-label-2">想看 iSCSI 目标、会话和具体参数？打开菜单底部的「专业模式」。</div>
         <ScriptModal vol={scriptVol} targets={targets} onClose={() => setScriptVol(undefined)} />
       </Page>
     );

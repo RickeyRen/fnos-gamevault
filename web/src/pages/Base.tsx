@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api } from "../lib/api";
+import { playerColor } from "../lib/derive";
 import { useData, useProMode } from "../lib/store";
 import { useToast } from "../ui/overlay";
 import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
@@ -98,7 +99,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="合并"
-        sub="玩家各自装的游戏（Steam 和其他平台），每天自动并入母盘；第二天所有人都能直接玩，只占一份空间"
+        sub="新装的游戏自动收进母盘，全家都能玩"
         right={
           <Button variant="primary" icon={<GitMerge size={15} />} loading={starting || running} disabled={running || blocked || !clones.length} onClick={() => setConfirmRun(true)}>
             {running ? "合并中…" : "立即合并"}
@@ -135,10 +136,8 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
             <div className="flex items-start gap-3 rounded-[20px] bg-fill px-5 py-4 text-[13px]">
               <Clock size={18} className="mt-0.5 shrink-0 text-accent" />
               <div>
-                <b>{livePlayers.join("、")} 的电脑开着，合并照常进行，不会打断 TA。</b>
-                <div className="mt-1 text-label-2">
-                  TA 新装的游戏一样会并进母盘给别人玩；TA 自己的游戏盘等电脑关机后再更新（常开的电脑会在夜里空闲时自动更新），到时就能看到别人新装的游戏。
-                </div>
+                <b>{livePlayers.join("、")} 的电脑开着</b>
+                <span className="text-label-2"> · 照常合并，不打断 TA；TA 的盘关机后再更新</span>
               </div>
             </div>
           )}
@@ -154,7 +153,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
 
           <Card>
             <CardTitle
-              sub={info.scanned_at ? `根据 ${fmtAgo(info.scanned_at)}的扫描估算；实际以合并时读到的为准` : "还没扫描过"}
+              sub={info.scanned_at ? `${fmtAgo(info.scanned_at)}扫描` : "还没扫描过"}
               right={
                 <Button size="sm" icon={<RefreshCw size={13} className={scanning ? "animate-spin" : ""} />} onClick={rescan} disabled={scanning || running}>
                   重新扫描
@@ -315,7 +314,6 @@ function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNu
 }
 
 /* ---------- 流程示意：各自的游戏盘 → 母盘 → 新的游戏盘 ---------- */
-const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
 type StepState = "idle" | "active" | "done";
 
 function FlowCard({ base, clones, running, progress }: { base: string; clones: { name: string; owner: string }[]; running: boolean; progress: number }) {
@@ -323,7 +321,7 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
   // 进度 86% 之前在收游戏，之后在给每人换新盘（和后端的阶段划分一致）
   const s1: StepState = running ? (progress < 0.86 ? "active" : "done") : "idle";
   const s2: StepState = running && progress >= 0.86 ? "active" : "idle";
-  const people = clones.map((c, i) => ({ key: c.name, label: c.owner || c.name, color: PLAYER_COLORS[i % PLAYER_COLORS.length] }));
+  const people = clones.map((c) => ({ key: c.name, label: c.owner || c.name, color: playerColor(c.owner || c.name, clones.map((x) => x.owner || x.name)) }));
   return (
     <Card>
       <CardTitle sub={running ? (s2 === "active" ? "第 2 步：给每人换上新的游戏盘" : "第 1 步：把新装的游戏收进母盘") : "每次合并分两步，全自动完成"}>合并流程</CardTitle>
@@ -436,7 +434,6 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
   return (
     <Card className="flex flex-col">
       <CardTitle
-        sub="有人电脑开着也照常合并，不打断 TA"
         right={
           <Switch label="" color="#30d158" checked={schedule.enabled} onChange={(v) => onChange(v, schedule.hour)} />
         }
@@ -452,8 +449,8 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
       <label className={cn("mt-3 flex items-start gap-2 text-[12.5px] transition-opacity", !schedule.enabled && "opacity-40")}>
         <Checkbox label="" size="sm" disabled={!schedule.enabled} checked={schedule.update_idle !== false} onChange={(v) => onChange(schedule.enabled, schedule.hour, v)} />
         <span>
-          常开的电脑：夜里空闲 30 分钟以上时也更新它的游戏盘
-          <span className="block text-label-2">会断开它的游戏盘约 2 分钟再自动接回；不勾就等它关机后再更新</span>
+          常开的电脑，夜里空闲时也更新
+          <span className="block text-label-2">会断开约 2 分钟</span>
         </span>
       </label>
       <div className="mt-auto pt-4 text-[12.5px] text-label-2">
@@ -650,7 +647,7 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
   return (
     <Card>
       <CardTitle
-        sub={pro ? "把 NAS 上已有的游戏目录（旧游戏盘的备份、拷过来的 SteamLibrary）并入母盘；玩家不用断开" : "把 NAS 上已有的游戏收进母盘，导入时大家照常玩"}
+        sub={pro ? "把 NAS 上已有的游戏目录（旧游戏盘的备份、拷过来的 SteamLibrary）并入母盘；玩家不用断开" : undefined}
         right={<Button size="sm" icon={<Plus size={13} />} disabled={disabled} onClick={() => setRows([...rows, { name: `来源${rows.length + 1}`, path: "" }])}>添加目录</Button>}
       >
         <span className="inline-flex items-center gap-2"><FolderInput size={17} /> 从备份导入</span>
@@ -660,7 +657,10 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
           {pro ? (
             <>目录里有 <b>SteamLibrary</b>（或直接就是 Steam 库）时，按 appmanifest 识别游戏、同一款取最新版本；其他顶层文件夹（战网、米哈游等）按「新文件覆盖旧文件、不删除」合并。导入完成后克隆盘需要重建一次才能看到新游戏（玩家都离线时自动重建，否则等下次合并）。</>
           ) : (
-            <>NAS 上已经存着游戏（比如旧电脑备份出来的 Steam 游戏文件夹）？点「添加目录」选中它，就能直接收进母盘，不用重新下载。导入完成后，等大家都关机时会自动更新到每个人的游戏盘（最晚在下次合并时）。</>
+            <span className="flex items-center justify-center gap-3 text-center">
+              <Folder size={20} className="shrink-0 text-label-3" />
+              <span>NAS 上已有的游戏文件夹，可以直接收进母盘，不用重新下载</span>
+            </span>
           )}
         </div>
       ) : (

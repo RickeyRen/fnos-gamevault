@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { PartyIcon, UserGroupIcon } from "@hugeicons/core-free-icons";
+import { ComputerIcon, HardDriveIcon, Moon02Icon, PartyIcon, Share08Icon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Monitor, Plus, RefreshCw } from "lucide-react";
@@ -8,7 +8,7 @@ import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { api, session, type ActionResult } from "../lib/api";
 import { useData, useProMode } from "../lib/store";
-import { friendlyName } from "../lib/derive";
+import { friendlyName, playerColor } from "../lib/derive";
 import { useAction } from "../lib/useAction";
 import { useToast } from "../ui/overlay";
 import { AddPlayerModal } from "../ui/AddPlayer";
@@ -166,13 +166,12 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
 
   return (
     <Page>
-      <PageHeader title="开始使用" sub="跟着下面几步走，全程在网页里点就行，不用敲命令" />
+      <PageHeader title="开始使用" />
 
       <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[13.5px] leading-relaxed">
           <div className="min-w-0 flex-1 basis-[420px]">
-            GameVault 让全家共用一份游戏：游戏装在 NAS 的一块<Term k="母盘" />上，每个人得到一块自己的<Term k="玩家游戏盘" />，在 Windows 里就像本地硬盘。
-            谁新装了游戏，夜里自动<Term k="合并" />进母盘，第二天大家都能玩，硬盘只占一份。
+            <ConceptStrip />
           </div>
           <div className="flex items-center gap-2">
             <span className={cn("h-2 w-8 rounded-full", pwDone ? "bg-green" : "bg-accent")} />
@@ -187,7 +186,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
       <Step
         n={1}
         title="管理密码"
-        sub={pwDone ? "已设置：用浏览器直接访问 NAS 时用它登录" : "从飞牛桌面打开不需要它，但请设一个，用浏览器直接访问 NAS 时要用"}
+        sub={pwDone ? "已设置" : "浏览器直接打开 NAS 时用"}
         state={pwDone ? "done" : "current"}
         open={cur === PW}
         onToggle={() => toggle(PW)}
@@ -524,10 +523,6 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
   return (
     <div className="grid gap-4">
       <div>
-        每个玩家一块<Term k="玩家游戏盘" />，刚建好就有母盘里的全部游戏。建好后下载 TA 的<Term k="连接脚本" />，在 TA 的电脑上运行一次就行。
-      </div>
-
-      <div>
         <Button variant="primary" icon={<Plus size={15} />} disabled={!s.base} onClick={() => setAdd({})}>
           添加玩家
         </Button>
@@ -537,16 +532,13 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
       {players.length > 0 && (
         <div className="grid gap-2.5">
           {players.map((p) => (
-            <PlayerRow key={p.vol.id} p={p} onContinue={() => setAdd({ vol: p.vol.id })} />
+            <PlayerRow key={p.vol.id} p={p} color={playerColor(p.name, players.map((x) => x.name))} onContinue={() => setAdd({ vol: p.vol.id })} />
           ))}
         </div>
       )}
 
       {players.length > 0 && (
-        <Tip>
-          把每个人的连接脚本发给对应的人（微信、U 盘都行），在<b>TA 自己的电脑上</b>双击运行。{SMARTSCREEN}
-          第一次运行会自动<Term k="配对" />，之后这块盘只能在那台电脑上用。运行完打开 Steam →「设置 → 存储空间 → 添加驱动器」选这块盘，游戏就都出来了。
-        </Tip>
+        <ConnectSteps />
       )}
 
       <label className="flex items-start gap-2.5">
@@ -565,26 +557,27 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
         />
         <span>
           每天 {String(hour).padStart(2, "0")}:00 自动<Term k="合并" />（推荐）
-          <span className="block text-[12.5px] text-label-2">有人电脑开着也照常合并，不打断 TA；TA 自己的游戏盘等关机或夜里空闲时再更新。</span>
         </span>
       </label>
     </div>
   );
 }
 
-function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }) {
+function PlayerRow({ p, color, onContinue }: { p: PlayerState; color: string; onContinue: () => void }) {
   const [more, setMore] = useState(false);
   const href = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal() });
   const repair = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal(), pair: true });
   return (
     <div className="rounded-[16px] bg-fill px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <HugeiconsIcon icon={UserGroupIcon} size={26} strokeWidth={1.5} className="shrink-0 text-accent" />
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[15px] font-bold" style={{ background: `color-mix(in srgb, ${color} 18%, var(--card))`, color }}>
+          {p.name.slice(0, 1).toUpperCase()}
+        </span>
         {/* 状态标签放在名字下面：手机竖屏时右边只留一个按钮，名字和容量不会被挤成一两个字一行 */}
         <div className="min-w-[8rem] flex-1">
           <div className="font-semibold break-words">{p.name}</div>
           <div className="text-[12.5px] text-label-2">
-            自己占用 {fmtBytes(p.vol.used_bytes)} · 容量 {fmtBytes(p.vol.logical_size_bytes)}
+            已用 {fmtBytes(p.vol.used_bytes)}
           </div>
           <div className="mt-1.5">
             {p.online ? (
@@ -594,7 +587,7 @@ function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }
             ) : p.paired ? (
               <Badge t="blue">已连接过</Badge>
             ) : (
-              <Badge t="orange">等待在 TA 的电脑上运行</Badge>
+              <Badge t="orange">未连接</Badge>
             )}
           </div>
         </div>
@@ -666,5 +659,53 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
         </div>
       </div>
     </Card>
+  );
+}
+
+/** 一眼看懂 GameVault：母盘 → 每人一块游戏盘 → 电脑上像本地硬盘；夜里自动合并 */
+function ConceptStrip() {
+  const node = (icon: typeof HardDriveIcon, color: string, label: ReactNode) => (
+    <div className="flex min-w-0 flex-col items-center gap-1.5 text-center">
+      <HugeiconsIcon icon={icon} size={28} strokeWidth={1.5} className={color} />
+      <span className="text-[12.5px] font-medium leading-tight">{label}</span>
+    </div>
+  );
+  const arrow = <span className="mt-[14px] h-px w-6 shrink-0 bg-sep @psm:w-10" />;
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+      <div className="flex items-start gap-2 @psm:gap-3">
+        {node(HardDriveIcon, "text-orange", <Term k="母盘" />)}
+        {arrow}
+        {node(UserGroupIcon, "text-accent", <>每人一块<Term k="玩家游戏盘" /></>)}
+        {arrow}
+        {node(ComputerIcon, "text-label-2", "像本地硬盘")}
+      </div>
+      <div className="flex items-center gap-2 rounded-full bg-fill px-3 py-1.5 text-[12.5px] text-label-2">
+        <HugeiconsIcon icon={Moon02Icon} size={16} strokeWidth={1.7} className="text-indigo" />
+        新游戏夜里自动<Term k="合并" />
+      </div>
+    </div>
+  );
+}
+
+/** 连接一台电脑的三步：用图标和短句代替一大段说明 */
+function ConnectSteps() {
+  const steps: { icon: typeof HardDriveIcon; title: string; sub: ReactNode }[] = [
+    { icon: Share08Icon, title: "把连接脚本发给 TA", sub: "微信、U 盘都行" },
+    { icon: ComputerIcon, title: "在 TA 的电脑上双击", sub: <>被拦时点「更多信息 → 仍要运行」</> },
+    { icon: HardDriveIcon, title: "Steam 里添加这块盘", sub: "设置 → 存储空间 → 添加驱动器" },
+  ];
+  return (
+    <div className="grid gap-2 @pmd:grid-cols-3">
+      {steps.map((x, i) => (
+        <div key={i} className="flex items-start gap-3 rounded-[16px] bg-fill px-3.5 py-3">
+          <HugeiconsIcon icon={x.icon} size={22} strokeWidth={1.6} className="mt-0.5 shrink-0 text-accent" />
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold"><span className="mr-1 text-label-3 tnum">{i + 1}</span>{x.title}</div>
+            <div className="mt-0.5 text-[12px] text-label-2">{x.sub}</div>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -96,14 +96,23 @@ export interface Segment {
 
 const PALETTE = ["var(--indigo)", "var(--accent)", "var(--orange)", "var(--pink)", "var(--teal)", "var(--green)", "var(--yellow)", "var(--cyan)"];
 
+/** 每位玩家在所有页面都用同一个颜色：按名字排序分配，不随列表顺序变 */
+export const PLAYER_PALETTE = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
+export function playerColor(name: string, all: string[]) {
+  const names = [...new Set(all)].sort((a, b) => a.localeCompare(b));
+  const i = names.indexOf(name);
+  return PLAYER_PALETTE[(i < 0 ? 0 : i) % PLAYER_PALETTE.length];
+}
+
 /** 游戏存储构成：按卷实际占用分段（母盘在前） */
 export function storageSegments(vols: Volume[]): Segment[] {
   const sorted = [...vols].sort((a, b) => (a.role === "base" ? -1 : b.role === "base" ? 1 : b.used_bytes - a.used_bytes));
+  const owners = vols.filter((v) => v.role === "clone").map((v) => v.owner || "未分配");
   return sorted.map((v, i) => ({
     key: v.id,
-    label: v.role === "base" ? `母盘 · 全家共享的游戏` : v.role === "clone" ? `${v.owner || "未分配"} · 自己新装的` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
+    label: v.role === "base" ? `母盘（全家共享）` : v.role === "clone" ? `${v.owner || "未分配"}` : `${v.owner || "未分配"} · ${roleLabel(v.role)}`,
     bytes: v.used_bytes,
-    color: PALETTE[i % PALETTE.length],
+    color: v.role === "base" ? "var(--indigo)" : v.role === "clone" ? playerColor(v.owner || "未分配", owners) : PALETTE[(i + 4) % PALETTE.length],
   }));
 }
 

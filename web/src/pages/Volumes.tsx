@@ -60,7 +60,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="游戏盘"
-        sub="每位玩家一块游戏盘，都从母盘复制而来：刚建好不占空间，只多占自己新装的游戏"
+        sub="每人一块，从母盘复制"
         right={
           <>
             {pro && hasZfs && hasLvm && (
@@ -99,7 +99,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
       <div className="grid gap-3.5 @pmd:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
         {(eng !== "zfs" ? thinPools : []).map((p) => (
           <Card key={p.name}>
-            <CardTitle sub={pro ? `${p.vg}/${p.lv} · chunk ${fmtBytes(p.chunk_size)}` : "所有游戏盘共用这块空间"} right={pro ? <Badge t="indigo">LVM-thin</Badge> : undefined}>
+            <CardTitle sub={pro ? `${p.vg}/${p.lv} · chunk ${fmtBytes(p.chunk_size)}` : undefined} right={pro ? <Badge t="indigo">LVM-thin</Badge> : undefined}>
               {pro ? "精简池" : "游戏存储空间"}
             </CardTitle>
             <PoolBar label={pro ? "数据" : "已用"} pct={p.cap_pct} left={`${fmtBytes(p.alloc_bytes)} / ${fmtBytes(p.size_bytes)}`} />
@@ -114,7 +114,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
         {(eng !== "lvm-thin" ? zfsPools : []).map((p) => (
           <Card key={p.name}>
             <CardTitle
-              sub={pro ? `${p.fnos_label ? p.fnos_label + " · " : ""}碎片 ${p.frag_pct}% · 去重 ${p.dedup_ratio}` : "放游戏盘的飞牛存储空间"}
+              sub={pro ? `${p.fnos_label ? p.fnos_label + " · " : ""}碎片 ${p.frag_pct}% · 去重 ${p.dedup_ratio}` : undefined}
               right={<Badge t={p.health === "ONLINE" ? "green" : "red"}>{pro ? p.health : p.health === "ONLINE" ? "正常" : "有故障"}</Badge>}
             >
               {pro ? (
@@ -154,7 +154,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[14.5px] font-semibold">{friendlyName(v)}</span>
-                      <Badge t={roleTone[v.role] ?? "gray"}>{roleLabel(v.role)}</Badge>
+                      {friendlyName(v) !== roleLabel(v.role) && <Badge t={roleTone[v.role] ?? "gray"}>{roleLabel(v.role)}</Badge>}
                     </div>
                     <div className="mt-0.5 truncate text-[12px] text-label-2">
                       {pro ? (
@@ -162,11 +162,7 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                           {engineLabel(v.engine)} · {v.name}
                           {v.origin && ` · 源自 ${v.origin.split("/").pop()}`}
                         </>
-                      ) : v.role === "base" ? (
-                        "装全家共享的游戏，玩家盘都从这里复制"
-                      ) : v.role === "clone" ? (
-                        "从母盘复制，母盘里的游戏都能直接玩"
-                      ) : (
+                      ) : v.role === "base" || v.role === "clone" ? null : (
                         "单独的一块盘，不和母盘共享"
                       )}
                     </div>
@@ -180,14 +176,12 @@ export default function VolumesPage(_: { go: (p: PageKey) => void }) {
                       {t ? (
                         <>
                           <LiveDot on={online} />
-                          {online ? (pro ? t.active_clients.map((c) => c.client_ip).join("、") : "玩家电脑已连上") : pro ? "已导出，未连接" : "等玩家电脑连接"}
+                          {online ? (pro ? t.active_clients.map((c) => c.client_ip).join("、") : "已连上") : pro ? "已导出，未连接" : "未连接"}
                         </>
-                      ) : v.role === "base" && !pro ? (
-                        "不直接给玩家用"
-                      ) : pro ? (
+                      ) : v.role === "base" && !pro ? null : pro ? (
                         "未导出 iSCSI"
                       ) : (
-                        "还没开放给玩家电脑"
+                        "未开放"
                       )}
                       {t && <AccessBadge e={o.iscsi.exports.find((x) => x.iqn === t.iqn)} />}
                     </div>

@@ -73,7 +73,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
         sub={
           pro
             ? lib ? `上次扫描 ${fmtAgo(lib.scanned_at)}（${fmtTime(lib.scanned_at)}）` : "还没扫描过"
-            : `NAS 上所有游戏一览：放在母盘里的游戏全家共用一份。${lib ? `${fmtAgo(lib.scanned_at)}更新` : "还没扫描过"}`
+            : lib ? `${fmtAgo(lib.scanned_at)}更新` : "还没扫描过"
         }
         right={
           <Button variant="primary" icon={<RefreshCw size={15} className={scanning ? "animate-spin" : ""} />} disabled={scanning} onClick={() => run("scan", api.scanLibrary, "已开始扫描，完成后自动刷新")}>

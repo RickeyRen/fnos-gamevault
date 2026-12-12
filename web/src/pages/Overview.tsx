@@ -6,15 +6,14 @@ import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../lib/store";
-import { computeAlerts, computePlayers, gameIo, storageSegments, type Level } from "../lib/derive";
+import { computeAlerts, computePlayers, gameIo, playerColor, storageSegments, type Level } from "../lib/derive";
 import { setupState } from "../lib/setup";
 import { bytesParts, fmtBytes, fmtRate, rateParts, cn } from "../lib/format";
-import { Badge, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton, Stat, rise } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton, Stat, rise } from "../ui/core";
 import { ActivityRings, AreaChart, MiniBars, StackBar } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 import { AddPlayerModal } from "../ui/AddPlayer";
 
-const PLAYER_COLORS = ["#0a84ff", "#ff375f", "#30d158", "#ff9f0a", "#bf5af2", "#64d2ff"];
 
 export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   const { overview: o, live, history } = useData();
@@ -52,7 +51,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
   // 已用以存储池的真实占用为准；各盘之和对不上的部分（克隆改写过的共享数据、池里的其他文件）单列一项
   const segSum = segs.reduce((s, x) => s + x.bytes, 0);
   const used = pool ? Math.max(segSum, poolSize - (pool.free_bytes ?? 0)) : segSum;
-  if (used - segSum > used * 0.005) segs.push({ key: "other", label: "其他占用（还原点、改写过的共享数据等）", bytes: used - segSum, color: "#8e8e93" });
+  if (used - segSum > used * 0.005) segs.push({ key: "other", label: "其他（还原点等）", bytes: used - segSum, color: "#8e8e93" });
 
   const rings = [
     { pct: players.length ? (online / players.length) * 100 : 0, from: "#ff2d55", to: "#ff6b9a", label: "在线玩家" },
@@ -109,7 +108,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
         <div className="grid gap-3.5 @pxl:grid-cols-[1fr_400px]">
           <Card>
             <CardTitle
-              sub={pool ? (pro ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : `总容量 ${fmtBytes(poolSize)}，母盘的游戏只存一份，全家共用`) : undefined}
+              sub={pool ? (pro ? `${thin ? `精简池 ${thin.vg}/${thin.lv}` : zfs?.fnos_label || zfs?.name} · 共 ${fmtBytes(poolSize)}` : undefined) : undefined}
               right={
                 <Button size="sm" variant="ghost" onClick={() => go("volumes")}>
                   管理 <ChevronRight size={14} />
@@ -205,7 +204,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             </Card>
           )}
           {players.map((p, i) => {
-            const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
+            const color = playerColor(p.name, players.map((x) => x.name));
             const spark = history.map((m) => p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0));
             const usedB = p.volumes.reduce((s, v) => s + v.used_bytes, 0);
             const sizeB = p.volumes.reduce((s, v) => s + v.logical_size_bytes, 0);
@@ -218,8 +217,8 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
                     {p.name.slice(0, 1).toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-semibold">{p.name}</div>
-                    <div className="text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "还没在 TA 的电脑上运行连接脚本" : "离线"}</div>
+                    <div className="truncate text-[15px] font-semibold" title={p.name}>{p.name}</div>
+                    <div className="truncate text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "电脑还没连上" : "电脑没开"}</div>
                   </div>
                   {p.online ? (
                     <Badge t="green">
@@ -235,15 +234,19 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
                 </div>
                 <div className="mt-4 flex items-end justify-between gap-3">
                   <div>
-                    <div className="text-[11.5px] text-label-2">当前速率</div>
-                    <div className="text-[22px] font-bold tracking-[-0.02em] whitespace-nowrap tnum">{fmtRate(p.rateMbs)}</div>
+                    {p.rateMbs >= 0.05 ? (
+                      <div className="text-[22px] font-bold tracking-[-0.02em] whitespace-nowrap tnum">{fmtRate(p.rateMbs)}</div>
+                    ) : (
+                      <div className="text-[22px] font-bold tracking-[-0.02em] text-label-3">空闲</div>
+                    )}
                   </div>
                   <div className="min-w-0 max-w-[55%] flex-1">
                     <MiniBars values={spark} color={color} height={44} bars={24} />
                   </div>
                 </div>
-                <div className="mt-3 border-t border-sep pt-3 text-[12px] text-label-2">
-                  {p.volumes.length} 块盘 · 已用 {fmtBytes(usedB)} / {fmtBytes(sizeB)}
+                <div className="mt-3 flex items-center gap-2.5 border-t border-sep pt-3 text-[12px] text-label-2" title={`自己新装的游戏占 ${fmtBytes(usedB)}，上限 ${fmtBytes(sizeB)}`}>
+                  <div className="min-w-0 flex-1"><Bar pct={sizeB ? (usedB / sizeB) * 100 : 0} h={4} color={color} /></div>
+                  <span className="shrink-0 tnum">{fmtBytes(usedB)}</span>
                 </div>
               </Card>
             );
@@ -281,7 +284,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             <HugeiconsIcon icon={SparklesIcon} size={28} strokeWidth={1.5} className="shrink-0 text-orange" />
             <div className="min-w-0 flex-1">
               <div className="text-[15px] font-semibold">还差几步就能用了</div>
-              <div className="text-[13px] text-label-2">跟着「开始使用」向导建母盘、添加玩家、连接各自的电脑</div>
+              <div className="text-[13px] text-label-2">建母盘、加玩家、连电脑</div>
             </div>
             <ChevronRight size={18} className="text-label-3" />
           </div>

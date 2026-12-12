@@ -46,7 +46,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="系统"
-        sub={pro ? "环境自检、缓存参数、网卡建议和管理密码" : "这台 NAS 能用哪些功能，以及管理密码"}
+        sub={undefined}
         right={
           session.gateway ? undefined : (
             <Button icon={<LogOut size={15} />} onClick={async () => { await api.logout().catch(() => {}); location.reload(); }}>
@@ -102,12 +102,16 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
 
       <div className="grid gap-3.5 @pxl:grid-cols-2">
         <Card>
-          <CardTitle sub="这台飞牛上能用哪些功能" right={<Badge t={allOk ? "green" : "orange"}>{allOk ? "全部可用" : "部分受限"}</Badge>}>
+          <CardTitle right={<Badge t={allOk ? "green" : "orange"}>{allOk ? "全部可用" : "部分受限"}</Badge>}>
             环境自检
           </CardTitle>
           <div className="grid gap-2">
             {/* 普通模式：全部可用就一句话，只把缺的功能列出来 */}
-            {!pro && allOk && <div className="rounded-[12px] bg-fill px-3.5 py-2.5 text-[13px] text-label-2">GameVault 需要的功能这台 NAS 都有，不用管。</div>}
+            {!pro && allOk && (
+              <div className="flex items-center gap-2.5 rounded-[12px] bg-fill px-3.5 py-2.5 text-[13px]">
+                <CheckCircle2 size={17} className="shrink-0 text-green" /> 所需功能都在
+              </div>
+            )}
             {feats.filter(([, f]) => pro || !f.ok).map(([k, f]) => (
               <div key={k} className="flex items-start gap-2.5 rounded-[12px] bg-fill px-3.5 py-2.5 text-[13px]">
                 {f.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-green" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-red" />}
@@ -188,7 +192,7 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
 function PasswordCard() {
   return (
     <Card>
-      <CardTitle sub={session.passwordSet ? "用浏览器直接访问 NAS 的 18868 端口时登录用" : "还没设置：用浏览器直接访问时需要它"}>
+      <CardTitle sub={session.passwordSet ? "浏览器直接打开 NAS:18868 时用" : "未设置 · 浏览器直接打开 NAS:18868 时用"}>
         <span className="inline-flex items-center gap-2">
           <KeyRound size={17} /> 管理密码
         </span>
