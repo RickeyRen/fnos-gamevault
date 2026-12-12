@@ -13,8 +13,8 @@ export const stagger = {
   show: { transition: { staggerChildren: 0.055, delayChildren: 0.04 } },
 };
 export const rise = {
-  hidden: { opacity: 0, y: 14, scale: 0.985, filter: "blur(6px)" },
-  show: { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", transition: softSpring },
+  hidden: { opacity: 0, y: 14, scale: 0.985 },
+  show: { opacity: 1, y: 0, scale: 1, transition: softSpring },
 };
 
 /* ---------- 玻璃卡片：Liquid Glass 的 GlassCard（WebGL 折射玻璃） ---------- */
@@ -32,7 +32,7 @@ type CardProps = Omit<HTMLAttributes<HTMLDivElement>, "onAnimationStart" | "onDr
 export function Card({ className, strong, hover, pad = true, children, initial: _i, animate: _a, transition: _t, variants: _v, ...rest }: CardProps) {
   return (
     <GlassCard
-      tint={strong ? 0.9 : undefined}
+      tint={strong ? 0.8 : 0.6}
       className={cn("rounded-[26px]", pad && "p-5", hover && "transition-transform duration-300 hover:-translate-y-[3px]", className)}
       {...rest}
     >

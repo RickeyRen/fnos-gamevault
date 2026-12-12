@@ -5,10 +5,11 @@
 /* ---------- 设计令牌：Apple Liquid Glass ---------- */
 :root {
   --bg: #e9eef6;
-  --bg-wash: radial-gradient(60% 70% at 12% 18%, #c3daff 0%, transparent 60%),
-    radial-gradient(55% 60% at 88% 10%, #ffd9ea 0%, transparent 60%),
-    radial-gradient(70% 70% at 70% 98%, #cdf3e7 0%, transparent 60%),
-    radial-gradient(50% 50% at 32% 82%, #e8e0ff 0%, transparent 60%);
+  --bg-wash: radial-gradient(45% 55% at 8% 12%, #7fb2ff 0%, transparent 70%),
+    radial-gradient(40% 50% at 92% 8%, #ff9cc8 0%, transparent 70%),
+    radial-gradient(50% 55% at 78% 62%, #8ee6c8 0%, transparent 70%),
+    radial-gradient(45% 50% at 22% 78%, #c4a8ff 0%, transparent 70%),
+    radial-gradient(35% 40% at 55% 35%, #ffd38a 0%, transparent 70%);
   --glass: rgba(255, 255, 255, 0.58);
   --glass-strong: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(255, 255, 255, 0.78);
@@ -39,8 +40,12 @@
 }
 
 .dark {
-  --bg: #000000;
-  --bg-wash: none;
+  --bg: #05060a;
+  --bg-wash: radial-gradient(45% 55% at 8% 12%, #1d4ed8 0%, transparent 70%),
+    radial-gradient(40% 50% at 92% 8%, #9d174d 0%, transparent 70%),
+    radial-gradient(50% 55% at 78% 62%, #0f766e 0%, transparent 70%),
+    radial-gradient(45% 50% at 22% 78%, #5b21b6 0%, transparent 70%),
+    radial-gradient(35% 40% at 55% 35%, #92400e 0%, transparent 70%);
   --glass: rgba(28, 28, 30, 0.82);
   --glass-strong: rgba(44, 44, 46, 0.92);
   --glass-border: rgba(255, 255, 255, 0.1);

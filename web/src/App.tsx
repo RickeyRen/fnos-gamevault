@@ -1,5 +1,5 @@
 import { Switch } from "./components/liquid-glass/controls/Switch";
-import { GlassCard } from "./components/liquid-glass";
+import { GlassCard, GlassLens } from "./components/liquid-glass";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -110,35 +110,38 @@ export default function App() {
           <div className="text-[11px] text-label-2">v{overview?.app.version ?? "—"}</div>
         </div>
       </div>
-      {NAV.filter((n) => pro || !n.pro || n.key === page).map((n) => {
-        const on = n.key === page;
-        const Icon = n.icon;
-        return (
-          <button
-            key={n.key}
-            onClick={() => navigate(n.key)}
-            className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
-          >
-            {on && (
-              <motion.span
-                layoutId="nav-pill"
-                transition={spring}
-                className="absolute inset-0 rounded-[12px] bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-white/12 dark:shadow-[inset_0_1px_0_rgba(255,255,255,.08)]"
-              />
-            )}
-            <span className="relative grid h-7 w-7 place-items-center rounded-[8px] text-white" style={{ background: n.color }}>
-              <Icon size={15} strokeWidth={2.3} />
-            </span>
-            <span className="relative flex-1">{n.label}</span>
-            {n.key === "setup" && setup && !setup.complete && (
-              <span className="relative h-2 w-2 rounded-full bg-orange" />
-            )}
-            {n.key === "overview" && crit > 0 && (
-              <span className="relative grid h-5 min-w-5 place-items-center rounded-full bg-red px-1.5 text-[11px] font-bold text-white">{crit}</span>
-            )}
-          </button>
-        );
-      })}
+      {/* 选中项是库的移动透镜：换页时它变成一块透镜滑过去，经过的图标和文字被它折射 */}
+      <div role="tablist" aria-orientation="vertical" aria-label="页面" className="relative isolate flex flex-col gap-1 [@media(max-height:680px)]:gap-0.5">
+        <GlassLens value={page} orientation="vertical" />
+        {NAV.filter((n) => pro || !n.pro || n.key === page).map((n) => {
+          const on = n.key === page;
+          const Icon = n.icon;
+          return (
+            <button
+              key={n.key}
+              role="tab"
+              aria-selected={on}
+              onClick={() => navigate(n.key)}
+              className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
+            >
+              {on && (
+                <span
+                  data-glass-highlight
+                  className="absolute inset-0 rounded-[12px] bg-white/85 shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-white/14 [[data-glass-moving]_&]:opacity-0"
+                />
+              )}
+              <span className="relative grid h-7 w-7 place-items-center rounded-[8px] text-white" style={{ background: n.color }}>
+                <Icon size={15} strokeWidth={2.3} />
+              </span>
+              <span className="relative flex-1">{n.label}</span>
+              {n.key === "setup" && setup && !setup.complete && <span className="relative h-2 w-2 rounded-full bg-orange" />}
+              {n.key === "overview" && crit > 0 && (
+                <span className="relative grid h-5 min-w-5 place-items-center rounded-full bg-red px-1.5 text-[11px] font-bold text-white">{crit}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
       <div className="mt-auto flex flex-col gap-3 px-1 pb-1">
         <div className="flex items-center gap-2 px-1 text-[12px] text-label-2">
           <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
@@ -167,12 +170,14 @@ export default function App() {
   );
 
   return (
-    <div className="wash min-h-dvh overflow-x-clip">
+    <div className="min-h-dvh overflow-x-clip">
+      {/* 彩色背景固定在屏幕上：滚动时玻璃底下的颜色在变，折射和模糊才看得出来 */}
+      <div aria-hidden className="wash pointer-events-none fixed inset-0 -z-10" />
       {/* 桌面：悬浮玻璃侧栏 */}
-      <GlassCard tint={0.7} className="!fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</GlassCard>
+      <GlassCard tint={0.55} className="!fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</GlassCard>
 
       {/* 手机：顶栏 + 抽屉 */}
-      <GlassCard tint={0.75} className="!sticky top-0 z-30 flex h-14 items-center gap-3 rounded-none px-4 lg:hidden">
+      <GlassCard tint={0.6} className="!sticky top-0 z-30 flex h-14 items-center gap-3 rounded-none px-4 lg:hidden">
         <button onClick={() => setDrawer(true)} className="grid h-9 w-9 place-items-center rounded-full bg-fill" aria-label="打开菜单">
           <Menu size={18} />
         </button>
@@ -194,7 +199,7 @@ export default function App() {
               <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭菜单">
                 <X size={16} />
               </button>
-              <GlassCard tint={0.8} className="h-full rounded-[26px]">{sidebar}</GlassCard>
+              <GlassCard tint={0.65} className="h-full rounded-[26px]">{sidebar}</GlassCard>
             </motion.aside>
           </>
         )}
@@ -204,9 +209,9 @@ export default function App() {
         <AnimatePresence mode="wait">
           <motion.div
             key={page}
-            initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
-            exit={{ opacity: 0, y: -6, filter: "blur(4px)", transition: { duration: 0.14 } }}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, y: -6, transition: { duration: 0.14 } }}
           >
             <Page go={navigate} />
           </motion.div>
