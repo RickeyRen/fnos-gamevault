@@ -121,7 +121,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
           </CardTitle>
           <div className="mb-2 flex flex-wrap gap-1.5">
             {devs.map((d, i) => (
-              <button key={d} onClick={() => setDevSel(devs.filter((x) => x !== d))} className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-white" style={{ background: devColors[i % devColors.length] }} title="点击移除">
+              <button key={d} onClick={() => setDevSel(devs.filter((x) => x !== d))} className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold" style={{ background: `color-mix(in srgb, ${devColors[i % devColors.length]} 18%, transparent)`, color: devColors[i % devColors.length] }} title="点击移除">
                 {volName(d)} ×
               </button>
             ))}

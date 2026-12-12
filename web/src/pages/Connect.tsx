@@ -325,5 +325,5 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
 }
 
 function Check({ ok }: { ok: boolean }) {
-  return <span className={cn("grid h-5 w-5 place-items-center rounded-full", ok ? "bg-green text-white" : "bg-orange text-white")}>{ok ? "✓" : "!"}</span>;
+  return <span className={cn("grid h-5 w-5 place-items-center rounded-full", "text-[12px] font-bold", ok ? "bg-[color-mix(in_srgb,var(--green)_16%,transparent)] text-green" : "bg-[color-mix(in_srgb,var(--orange)_18%,transparent)] text-orange")}>{ok ? "✓" : "!"}</span>;
 }

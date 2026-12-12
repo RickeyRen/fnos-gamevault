@@ -1,7 +1,9 @@
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { Switch } from "../components/liquid-glass/controls/Switch";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
+import { ArrowUp, CheckCircle2, ChevronDown, ChevronRight, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { HardDriveIcon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -331,9 +333,7 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
         <Stage
           tone={running ? "orange" : "plain"}
           visual={
-            <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-[linear-gradient(145deg,#ff9f0a,#ff6b2c)] text-white shadow-[0_6px_16px_rgba(255,140,20,.28)]">
-              <HardDrive size={20} />
-            </span>
+            <HugeiconsIcon icon={HardDriveIcon} size={32} strokeWidth={1.5} className="text-orange" />
           }
           title="母盘"
           sub={pro && base ? base : "全家共享一份"}
@@ -374,9 +374,7 @@ function Stage({ tone, visual, title, sub, pulse }: { tone: "plain" | "accent" |
 function Avatars({ people, fresh }: { people: { key: string; label: string; color: string }[]; fresh?: boolean }) {
   if (!people.length)
     return (
-      <span className="grid h-11 w-11 place-items-center rounded-[14px] bg-fill text-label-2">
-        <User size={19} />
-      </span>
+      <HugeiconsIcon icon={UserGroupIcon} size={30} strokeWidth={1.5} className="text-label-3" />
     );
   const shown = people.slice(0, 3);
   return (
@@ -385,8 +383,8 @@ function Avatars({ people, fresh }: { people: { key: string; label: string; colo
         <span
           key={p.key}
           title={p.label}
-          className={cn("grid h-7 w-7 place-items-center rounded-full text-[11.5px] font-bold text-white ring-2 ring-[var(--card)] @psm:h-9 @psm:w-9 @psm:text-[13.5px]", i > 0 && "-ml-2 @psm:-ml-2.5")}
-          style={{ background: p.color, zIndex: shown.length - i }}
+          className={cn("grid h-7 w-7 place-items-center rounded-full text-[11.5px] font-bold ring-2 ring-[var(--card)] @psm:h-9 @psm:w-9 @psm:text-[13.5px]", i > 0 && "-ml-2 @psm:-ml-2.5")}
+          style={{ background: `color-mix(in srgb, ${p.color} 22%, var(--card))`, color: p.color, zIndex: shown.length - i }}
         >
           {p.label.slice(0, 1).toUpperCase()}
         </span>
@@ -395,8 +393,8 @@ function Avatars({ people, fresh }: { people: { key: string; label: string; colo
         <span className="-ml-2 grid h-7 w-7 place-items-center rounded-full bg-fill-2 text-[10.5px] @psm:-ml-2.5 @psm:h-9 @psm:w-9 @psm:text-[11.5px] font-semibold text-label ring-[2.5px] ring-[var(--card)]">+{people.length - shown.length}</span>
       )}
       {fresh && (
-        <span className="-ml-2 grid h-[18px] w-[18px] translate-y-3 place-items-center rounded-full bg-green text-white ring-2 ring-[var(--card)]" style={{ zIndex: 9 }}>
-          <CheckCircle2 size={12} strokeWidth={2.6} />
+        <span className="-ml-2 grid h-[18px] w-[18px] translate-y-3 place-items-center rounded-full bg-[var(--card)] text-green" style={{ zIndex: 9 }}>
+          <CheckCircle2 size={16} strokeWidth={2.2} />
         </span>
       )}
     </div>
@@ -424,8 +422,8 @@ function Link({ state }: { state: StepState }) {
 function StepPill({ n, state, text }: { n: number; state: StepState; text: string }) {
   return (
     <div className={cn("flex items-center gap-2 rounded-full px-3 py-2 text-[12.5px] font-medium", state === "active" ? "bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-accent" : state === "done" ? "bg-[color-mix(in_srgb,var(--green)_12%,transparent)] text-green-ink" : "bg-fill/60 text-label-2")}>
-      <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold", state === "active" ? "bg-accent text-white" : state === "done" ? "bg-green text-white" : "bg-fill-2 text-label-2")}>
-        {state === "done" ? <Check size={12} strokeWidth={3} /> : state === "active" ? <Spinner className="!h-3 !w-3 !border-white/40 !border-t-white" /> : n}
+      <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold", state === "active" ? "text-accent" : state === "done" ? "text-green" : "bg-fill-2 text-label-2")}>
+        {state === "done" ? <CheckCircle2 size={18} strokeWidth={2.2} /> : state === "active" ? <Spinner className="!h-4 !w-4" /> : n}
       </span>
       <span className="truncate">{text}</span>
       <span className="ml-auto shrink-0 text-[11.5px] opacity-80">{state === "active" ? "进行中" : state === "done" ? "完成" : ""}</span>

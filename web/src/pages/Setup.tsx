@@ -1,6 +1,8 @@
+import { HugeiconsIcon } from "@hugeicons/react";
+import { PartyIcon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Monitor, PartyPopper, Plus, RefreshCw, Users } from "lucide-react";
+import { Check, ChevronDown, Download, ExternalLink, HardDrive, HelpCircle, Monitor, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -79,7 +81,7 @@ function Step({
         <span
           className={cn(
             "grid h-9 w-9 shrink-0 place-items-center rounded-full text-[15px] font-bold",
-            state === "done" ? "bg-green text-white" : state === "current" ? "bg-accent text-white shadow-[0_4px_14px_color-mix(in_srgb,var(--accent)_45%,transparent)]" : "bg-fill text-label-2",
+            state === "done" ? "bg-[color-mix(in_srgb,var(--green)_16%,transparent)] text-green" : state === "current" ? "border-2 border-accent text-accent" : "bg-fill text-label-2",
           )}
         >
           {state === "done" ? <Check size={18} strokeWidth={3} /> : n}
@@ -577,9 +579,7 @@ function PlayerRow({ p, onContinue }: { p: PlayerState; onContinue: () => void }
   return (
     <div className="rounded-[16px] bg-fill px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="grid h-9 w-9 place-items-center rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-accent">
-          <Users size={17} />
-        </span>
+        <HugeiconsIcon icon={UserGroupIcon} size={26} strokeWidth={1.5} className="shrink-0 text-accent" />
         {/* 状态标签放在名字下面：手机竖屏时右边只留一个按钮，名字和容量不会被挤成一两个字一行 */}
         <div className="min-w-[8rem] flex-1">
           <div className="font-semibold break-words">{p.name}</div>
@@ -629,9 +629,7 @@ function DoneCard({ go }: { go: (p: PageKey) => void }) {
   return (
     <Card className="bg-[color-mix(in_srgb,var(--green)_10%,transparent)]">
       <div className="flex flex-wrap items-start gap-4">
-        <span className="grid h-11 w-11 place-items-center rounded-full bg-green text-white">
-          <PartyPopper size={22} />
-        </span>
+        <HugeiconsIcon icon={PartyIcon} size={34} strokeWidth={1.5} className="shrink-0 text-green" />
         <div className="min-w-0 flex-1 text-[13.5px] leading-relaxed">
           <div className="text-[17px] font-semibold">全部设置好了</div>
           <div className="mt-1">

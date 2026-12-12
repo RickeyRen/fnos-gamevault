@@ -1,5 +1,7 @@
+import { HugeiconsIcon } from "@hugeicons/react";
+import { HardDriveIcon } from "@hugeicons/core-free-icons";
 import { motion } from "motion/react";
-import { HardDrive, RefreshCw, Thermometer } from "lucide-react";
+import { RefreshCw, Thermometer } from "lucide-react";
 import { useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -129,9 +131,7 @@ export default function DisksPage(_: { go: (p: PageKey) => void }) {
           return (
             <Card key={d.name} hover transition={{ delay: i * 0.02 }} className={cn(bad && "ring-2 ring-red")}>
               <div className="flex items-center gap-2.5">
-                <div className={cn("grid h-9 w-9 place-items-center rounded-[10px] text-white", d.media_type === "HDD" ? "bg-[#8e8e93]" : "bg-[#5e5ce6]")}>
-                  <HardDrive size={17} />
-                </div>
+                <HugeiconsIcon icon={HardDriveIcon} size={26} strokeWidth={1.5} className={cn("shrink-0", d.media_type === "HDD" ? "text-label-2" : "text-indigo")} />
                 <div className="min-w-0 flex-1">
                   <div className="text-[14px] font-semibold">
                     {d.name} <span className="font-normal text-label-2">{fmtBytes(d.size_bytes, 0)}</span>

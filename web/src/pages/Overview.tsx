@@ -1,3 +1,5 @@
+import { HugeiconsIcon } from "@hugeicons/react";
+import { SparklesIcon } from "@hugeicons/core-free-icons";
 import { motion } from "motion/react";
 import { AlertOctagon, AlertTriangle, ChevronRight, Info, Sparkles, UserPlus, Users, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -212,7 +214,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             return (
               <Card key={p.name} hover>
                 <div className="flex items-center gap-3">
-                  <div className="grid h-11 w-11 place-items-center rounded-full text-[17px] font-bold text-white" style={{ background: `linear-gradient(145deg, ${color}, color-mix(in srgb, ${color} 60%, black))` }}>
+                  <div className="grid h-11 w-11 place-items-center rounded-full text-[17px] font-bold" style={{ background: `color-mix(in srgb, ${color} 18%, var(--card))`, color }}>
                     {p.name.slice(0, 1).toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -276,9 +278,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
       {!setupState(o).complete && (
         <Card hover className="cursor-pointer" onClick={() => go("setup")}>
           <div className="flex items-center gap-3.5">
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-orange text-white">
-              <Sparkles size={19} />
-            </span>
+            <HugeiconsIcon icon={SparklesIcon} size={28} strokeWidth={1.5} className="shrink-0 text-orange" />
             <div className="min-w-0 flex-1">
               <div className="text-[15px] font-semibold">还差几步就能用了</div>
               <div className="text-[13px] text-label-2">跟着「开始使用」向导建母盘、添加玩家、连接各自的电脑</div>

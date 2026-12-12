@@ -242,7 +242,7 @@ function Steps({ step }: { step: number }) {
     <div className="mb-4 flex items-center gap-2 text-[12px]">
       {items.map((x, i) => (
         <div key={x} className={cn("flex items-center gap-2", i < items.length - 1 && "flex-1")}>
-          <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11.5px] font-bold", i < step ? "bg-green text-white" : i === step ? "bg-accent text-white" : "bg-fill text-label-2")}>{i < step ? <Check size={13} /> : i + 1}</span>
+          <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11.5px] font-bold", i < step ? "bg-[color-mix(in_srgb,var(--green)_16%,transparent)] text-green" : i === step ? "border-2 border-accent text-accent" : "bg-fill text-label-2")}>{i < step ? <Check size={13} /> : i + 1}</span>
           {/* 手机宽度三段字放不下：只显示当前这一步的名字 */}
           <span className={cn("whitespace-nowrap", i === step ? "font-semibold text-label" : "hidden text-label-2 sm:inline")}>{x}</span>
           {i < items.length - 1 && <span className="h-px flex-1 bg-sep" />}
@@ -256,8 +256,8 @@ function Status({ ok, wait, label }: { ok: boolean; wait?: boolean; label: strin
   return (
     <div className="flex items-center gap-2.5">
       {ok ? (
-        <span className="grid h-5 w-5 place-items-center rounded-full bg-green text-white">
-          <Check size={12} />
+        <span className="grid h-5 w-5 place-items-center rounded-full bg-[color-mix(in_srgb,var(--green)_16%,transparent)] text-green">
+          <Check size={13} strokeWidth={3} />
         </span>
       ) : wait ? (
         <span className="grid h-5 w-5 place-items-center">
