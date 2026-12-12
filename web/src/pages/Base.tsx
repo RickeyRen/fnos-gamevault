@@ -1,7 +1,7 @@
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { Switch } from "../components/liquid-glass/controls/Switch";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, CheckCircle2, ChevronDown, ChevronRight, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowUp, CheckCircle2, History, ChevronDown, ChevronRight, Clock, Folder, FolderInput, Gamepad2, GitMerge, HardDrive, Plus, RefreshCw, ShieldAlert, Trash2, User, XCircle } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { HardDriveIcon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -126,7 +126,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
               <div>
                 <b>现在不能合并：母盘还连着一台电脑（装游戏用的那台）。</b>
                 <div className="mt-1 text-label-2">
-                  合并要往母盘里写。请在那台电脑上退出 Steam，再运行母盘的断开脚本（「开始使用 → 往母盘里装游戏」里有），断开后就能合并。
+                  先在那台电脑上退出 Steam、运行母盘断开脚本（在「开始使用」第 4 步）。
                 </div>
               </div>
             </motion.div>
@@ -215,23 +215,38 @@ function MergeConfirm({ info }: { info: MergeInfo }) {
   // 按约 200 MB/s 估算复制时间，加上挂载、重建玩家盘的固定开销
   const mins = Math.max(2, Math.round(total / (200 * 1024 ** 2) / 60) + 2);
   return (
-    <div className="grid gap-2.5 text-[13px] leading-relaxed">
+    <div className="grid gap-3 text-[13px] leading-relaxed">
       {info.preview.length ? (
-        <p>
-          要把 <b>{info.preview.length} 款</b>游戏（约 {fmtBytes(total)}）收进母盘，预计 <b>{mins} 分钟</b>左右。
-        </p>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {[
+            { icon: <Gamepad2 size={18} />, v: `${info.preview.length} 款`, k: "新游戏" },
+            { icon: <HardDrive size={18} />, v: fmtBytes(total), k: "要复制" },
+            { icon: <Clock size={18} />, v: `约 ${mins} 分钟`, k: "预计" },
+          ].map((x) => (
+            <div key={x.k} className="grid justify-items-center gap-1 rounded-[14px] bg-fill px-2 py-3">
+              <span className="text-label-2">{x.icon}</span>
+              <span className="text-[15px] font-semibold tnum">{x.v}</span>
+              <span className="text-[11.5px] text-label-2">{x.k}</span>
+            </div>
+          ))}
+        </div>
       ) : (
-        <p>扫描没发现新游戏：这次合并只会把每个人的游戏盘重置成和母盘一样，通常不需要。</p>
+        <p>没有新游戏，通常不用合并（只会把大家的盘重置成和母盘一样）。</p>
       )}
-      <ul className="grid gap-1.5 rounded-[14px] bg-fill px-4 py-3">
-        {info.online.length > 0 ? (
-          <li>· 电脑开着的人（{info.online.map((x) => x.split("（")[0]).join("、")}）<b>不受影响</b>：只读取 TA 新装的游戏，TA 的游戏盘之后再更新。其他人的游戏盘会暂时收回，完成后自动恢复。</li>
-        ) : (
-          <li>· 合并期间所有人的游戏盘会暂时收回，<b>这段时间不能玩游戏</b>，完成后自动恢复。</li>
-        )}
-        <li>· 每个人自己装好的游戏会收进母盘，不会丢。</li>
-        <li className="text-orange-ink">· <b>还没下载完的游戏会丢失</b>，合并后要在 Steam 里重新下载。</li>
-        <li>· 合并前会自动给母盘留还原点，出问题可以在本页「母盘安全」里退回。</li>
+      <ul className="grid gap-2">
+        {[
+          info.online.length > 0
+            ? { icon: <User size={15} />, c: "text-label-2", t: <>{info.online.map((x) => x.split("（")[0]).join("、")} 不受影响，其他人的盘暂时收回</> }
+            : { icon: <User size={15} />, c: "text-label-2", t: <>期间<b>不能玩游戏</b>，完成后自动恢复</> },
+          { icon: <CheckCircle2 size={15} />, c: "text-green", t: "装好的游戏不会丢" },
+          { icon: <AlertTriangle size={15} />, c: "text-orange", t: <b className="text-orange-ink">没下载完的游戏会丢，要重新下载</b> },
+          { icon: <History size={15} />, c: "text-label-2", t: "自动留还原点，出问题能退回" },
+        ].map((x, i) => (
+          <li key={i} className="flex items-center gap-2.5">
+            <span className={cn("shrink-0", x.c)}>{x.icon}</span>
+            <span>{x.t}</span>
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -259,7 +274,7 @@ function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNu
   };
   return (
     <Card>
-      <CardTitle sub="合并时这些人的电脑开着：TA 们新装的游戏已经并进母盘，但 TA 们自己的游戏盘还没更新，暂时看不到别人新装的游戏">
+      <CardTitle sub="合并时电脑开着，还没换上新盘">
         等待更新的游戏盘
       </CardTitle>
       <div className="grid gap-2">
@@ -301,12 +316,12 @@ function PendingCard({ pending, idleMin, disabled, onStarted }: { pending: NonNu
       >
         <div className="grid gap-2.5 text-[13px] leading-relaxed">
           <p>
-            {ask?.owner} 的电脑还开着。更新时会<b>断开 TA 的游戏盘约 2 分钟</b>，把 TA 最近新装的游戏并进母盘，再换上包含所有人游戏的新盘，然后自动接回。
+            {ask?.owner} 的电脑开着：会<b>断开 TA 的盘约 2 分钟</b>，换上新盘后自动接回。
           </p>
-          <ul className="grid gap-1.5 rounded-[14px] bg-fill px-4 py-3">
-            <li className="text-orange-ink">· 先确认 TA <b>没在玩游戏、Steam 没在下载</b>：正在用的游戏会报错，没下载完的要重新下载。</li>
-            <li>· 接回后如果 Steam 里的游戏显示「需要更新」或找不到，重启一次 Steam 就好。</li>
-          </ul>
+          <div className="flex items-center gap-2.5 rounded-[14px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-3.5 py-2.5 text-orange-ink">
+            <AlertTriangle size={15} className="shrink-0" /> 先确认 TA <b>没在玩、没在下载</b>
+          </div>
+          <div className="text-[12px] text-label-2">接回后游戏显示异常，重启一次 Steam 就好</div>
         </div>
       </Modal>
     </Card>

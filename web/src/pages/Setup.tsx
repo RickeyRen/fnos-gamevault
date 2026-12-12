@@ -16,7 +16,7 @@ import { PasswordForm } from "../ui/PasswordForm";
 import { fmtBytes, cn } from "../lib/format";
 import { INSTALL_KEY, pagePortal, setupState, type PlayerState } from "../lib/setup";
 import type { Overview, ZfsPool } from "../lib/types";
-import { Badge, Button, Card, Field, LiveDot, Page, Skeleton, Select, spring } from "../ui/core";
+import { Badge, Button, Card, Crumbs, Field, LiveDot, Page, Skeleton, Select, spring } from "../ui/core";
 import { zfsPoolLabel } from "./Volumes";
 
 /* ---------- 术语：虚线下划线，点一下看大白话解释 ---------- */
@@ -139,7 +139,7 @@ function DownloadBtn({ href, children, variant = "primary", onClick }: { href: s
 
 const SMARTSCREEN = (
   <>
-    如果 Windows 弹出「Windows 已保护你的电脑」，点<b>「更多信息」→「仍要运行」</b>；再弹出管理员确认时点<b>「是」</b>。
+    <span className="text-[12.5px] text-label-2">被拦时点「更多信息 → 仍要运行」，再点「是」</span>
   </>
 );
 
@@ -194,7 +194,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
         <PasswordForm onDone={() => { setPwDone(true); setOpen(null); }} />
       </Step>
 
-      <Step n={2} title="准备存储空间" sub={s.hasStorage ? "已找到可以放游戏的存储空间" : "在飞牛里建一个存储空间来放游戏"} state={st(0)} open={cur === 0} onToggle={() => toggle(0)}>
+      <Step n={2} title="准备存储空间" sub={s.hasStorage ? "已找到" : "在飞牛里建一个"} state={st(0)} open={cur === 0} onToggle={() => toggle(0)}>
         <StorageStep o={o} ok={s.hasStorage} />
       </Step>
 
@@ -212,7 +212,7 @@ export default function SetupPage({ go }: { go: (p: PageKey) => void }) {
       <Step
         n={4}
         title="往母盘里装游戏"
-        sub={s.installStep === "done" ? (s.baseHasData ? `母盘里已有 ${fmtBytes(s.base?.used_bytes)} 数据` : "已跳过：玩家各自装，夜里自动合并") : "在一台电脑上连接母盘，用 Steam 把游戏装进去"}
+        sub={s.installStep === "done" ? (s.baseHasData ? `已有 ${fmtBytes(s.base?.used_bytes)}` : "已跳过") : "连上母盘，用 Steam 装游戏"}
         state={st(2)}
         open={cur === 2}
         onToggle={() => toggle(2)}
@@ -259,20 +259,14 @@ function StorageStep({ o, ok }: { o: Overview; ok: boolean }) {
   return (
     <div className="grid gap-3.5">
       <div>
-        还没有能放游戏的<Term k="存储空间" />。在飞牛里建一个（建议专门给游戏用，几块机械盘就行）：
+        在飞牛里建一个 <b>ZFS</b> 的<Term k="存储空间" />：
       </div>
-      <div className="text-[12.5px] text-label-2">
-        已经有存储空间却显示没找到？GameVault 只能用文件系统是 <b>ZFS</b> 的存储空间，Btrfs、ext4 的用不了，需要另外拿硬盘建一个 ZFS 的。
-      </div>
-      <Ol
-        items={[
-          <>打开飞牛桌面的<b>「存储空间管理」</b>，点<b>「创建存储空间」</b></>,
-          <>选要用的硬盘，<b>文件系统选 ZFS</b>（RAID 类型按需要：要容量选条带 / 单盘，要安全选 RAIDZ）</>,
-          <>有 NVMe 固态的话，建好后在这个存储空间的<b>「SSD 缓存加速」</b>里加上它，游戏加载会快很多</>,
-          <>建好后回到这里，点下面的「重新检测」</>,
-        ]}
-      />
-      <Tip tone="orange">注意：建存储空间会清空所选硬盘上的数据。</Tip>
+      <Crumbs items={["存储空间管理", "创建存储空间", "文件系统选 ZFS"]} />
+      <ul className="grid gap-1 text-[12.5px] text-label-2">
+        <li>· 要容量选条带，要安全选 RAIDZ；Btrfs、ext4 的用不了</li>
+        <li>· 有 NVMe 固态就在「SSD 缓存加速」里加上，加载更快</li>
+      </ul>
+      <Tip tone="orange">会清空所选硬盘上的数据</Tip>
       <div>
         <Button icon={<RefreshCw size={15} />} onClick={() => refresh()}>
           重新检测
@@ -308,7 +302,7 @@ function BaseStep({ o }: { o: Overview }) {
         <div className="flex items-center gap-2">
           <Check size={15} className="text-green" /> {pro ? `母盘「${s.base.display_name || s.base.name}」` : "母盘"}已建好，容量 {fmtBytes(s.base.logical_size_bytes)}。
         </div>
-        <div className="text-label-2">以后容量不够了，可以在「游戏盘」页里随时扩大，不影响已装的游戏。</div>
+        <div className="text-[12.5px] text-label-2">不够了随时能在「游戏盘」页扩大</div>
       </div>
     );
   if (!c) return <div className="text-label-2">先完成第 1 步。</div>;
@@ -322,16 +316,12 @@ function BaseStep({ o }: { o: Overview }) {
 
   return (
     <div className="grid gap-4">
-      <div>
-        <Term k="母盘" />
-        不会一次占满：装多少游戏占多少，建好时几乎不占空间，所以容量可以按「以后可能装多少游戏」来填。
-      </div>
       {choices.length > 1 && (
         <Field label="放在哪个存储空间">
           <Select value={c.key} onChange={setKey} options={choices.map((x, i) => ({ value: x.key, label: `${x.label} · 剩余 ${fmtBytes(x.free)}${i === 0 ? "（推荐）" : ""}` }))} />
         </Field>
       )}
-      <Field label="容量">
+      <Field label="容量" hint="装多少占多少，按以后可能装的量填">
         <div className="flex flex-wrap gap-2">
           {SIZES.map((g) => (
             <button
@@ -345,11 +335,10 @@ function BaseStep({ o }: { o: Overview }) {
           ))}
         </div>
       </Field>
-      <div className="text-[12.5px] text-label-2">一般 2 TB 够装 30~50 款大型游戏。不确定就选 2 TB，以后不够再扩大。</div>
+      <div className="text-[12.5px] text-label-2">≈ {Math.round((size / 1024) * 20)} 款大型游戏</div>
       {c.z?.fnos_snapshot_plan && (
         <Tip tone="orange">
-          这个存储空间开着飞牛的<b>「文件快照」（{planLabel(c.z.fnos_snapshot_plan)}）</b>。快照会把玩家改过的游戏数据一直留着，越用越占空间。
-          建议打开飞牛<b>「文件快照」</b>，把这个存储空间的快照计划关掉。
+          这个存储空间开着<b>「文件快照」（{planLabel(c.z.fnos_snapshot_plan)}）</b>，会越用越占空间，建议在飞牛里关掉。
         </Tip>
       )}
       <div>
@@ -388,9 +377,9 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
     return (
       <div className="grid gap-2">
         <div className="flex items-center gap-2">
-          <Check size={15} className="text-green" /> 母盘已经收好（没有连着任何电脑）。
+          <Check size={15} className="text-green" /> 母盘已收好
         </div>
-        <div className="text-label-2">以后想往母盘里加游戏，不用再连母盘：在自己的游戏盘上装好，夜里会自动合并进母盘。</div>
+        <div className="text-[12.5px] text-label-2">以后在自己的盘上装，夜里自动合并</div>
       </div>
     );
 
@@ -400,10 +389,10 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
   if (phase === "finishing")
     return (
       <div className="grid gap-3.5">
-        <div>装好了就把母盘从这台电脑上断开（断开后才能给玩家建游戏盘）：</div>
+        <div>把母盘从这台电脑上断开：</div>
         <Ol
           items={[
-            <>先<b>完全退出 Steam</b>（任务栏右下角 Steam 图标 → 右键 → 退出）</>,
+            <>先<b>完全退出 Steam</b>（右下角图标 → 右键 → 退出）</>,
             <>
               <DownloadBtn href={disc}>下载断开脚本</DownloadBtn>
             </>,
@@ -411,7 +400,7 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
           ]}
         />
         <div className="flex items-center gap-2 text-label-2">
-          <LiveDot on color="var(--orange)" /> 等待母盘断开…（断开后这里会自动进入下一步）
+          <LiveDot on color="var(--orange)" /> 等母盘断开…
         </div>
         <div>
           <Button variant="ghost" onClick={() => setPhase("")}>
@@ -430,15 +419,8 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
               <LiveDot /> 母盘已经连上了一台电脑，现在有 {fmtBytes(base.used_bytes)} 数据
             </div>
           </Tip>
-          <div>在那台电脑上用 Steam 把游戏装进母盘：</div>
-          <Ol
-            items={[
-              <>打开 Steam → 左上角<b>「Steam」→「设置」→「存储空间」</b></>,
-              <>点上方的盘列表 → <b>「添加驱动器」</b> → 选新出现的那块盘（卷标 GameVault）</>,
-              <>以后安装游戏时，安装位置选这块盘。也可以在游戏「属性 → 已安装文件 → 移动安装文件夹」把已有游戏挪过来</>,
-              <>战网、米哈游、WeGame 等启动器同理：安装路径选这块盘</>,
-            ]}
-          />
+          <Crumbs items={["Steam", "设置", "存储空间", "添加驱动器", "GameVault 盘"]} />
+          <div className="text-[12.5px] text-label-2">装游戏时位置选这块盘；战网、米哈游等启动器同理</div>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" icon={<Check size={15} />} onClick={() => setPhase("finishing")}>
               游戏装好了
@@ -447,24 +429,22 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
         </>
       ) : (
         <>
-          <div>
-            找一台用来装游戏的 Windows 电脑（一般就是你现在用的这台），把母盘连上去。这台电脑之后也可以有自己的游戏盘。
-          </div>
+          <div>在装游戏的那台 Windows 电脑上：</div>
           <Ol
             items={[
               <>
-                在<b>那台电脑上</b>打开这个网页，点：
+                打开这个网页，点
                 <span className="ml-2 inline-block align-middle">
                   <DownloadBtn href={href}>下载母盘连接脚本</DownloadBtn>
                 </span>
               </>,
               <>双击运行下载的文件。{SMARTSCREEN}</>,
-              <>看到绿色的「已连接」就好了，「此电脑」里会多出一块叫 GameVault 的盘。这个页面会自动刷新。</>,
+              <>看到绿色「已连接」，「此电脑」里多出 GameVault 盘</>,
             ]}
           />
           {s.baseExport && (
             <Tip>
-              母盘已配对过电脑但现在没连着。如果游戏已经装好并断开了，直接点「游戏装好了」。
+              母盘配对过但没连着：游戏已经装好就直接点
               <div className="mt-2">
                 <Button size="sm" loading={busy === "unexp"} onClick={finish}>
                   游戏装好了
@@ -473,7 +453,7 @@ function InstallStep({ o, s, onChange }: { o: Overview; s: ReturnType<typeof set
             </Tip>
           )}
           <Tip>
-            <b>也可以跳过这一步：</b>先给每个人建游戏盘，大家在自己的盘上各装各的，夜里自动合并进母盘，第二天就都能玩了（同一款游戏只占一份空间）。
+            <b>也可以跳过：</b>大家在自己的盘上各装各的，夜里自动合并
             <div className="mt-2">
               <Button
                 size="sm"
@@ -618,30 +598,13 @@ function PlayerRow({ p, color, onContinue }: { p: PlayerState; color: string; on
 
 /* ---------- 完成 ---------- */
 function DoneCard({ go }: { go: (p: PageKey) => void }) {
-  const [pro] = useProMode();
   return (
     <Card className="bg-[color-mix(in_srgb,var(--green)_10%,transparent)]">
       <div className="flex flex-wrap items-start gap-4">
         <HugeiconsIcon icon={PartyIcon} size={34} strokeWidth={1.5} className="shrink-0 text-green" />
         <div className="min-w-0 flex-1 text-[13.5px] leading-relaxed">
           <div className="text-[17px] font-semibold">全部设置好了</div>
-          <div className="mt-1">
-            以后的日常：每个人在自己的电脑上照常用 Steam 玩、下载、更新游戏。每天夜里新游戏自动合并进母盘，第二天大家都能玩（电脑一直开着的人，会在夜里空闲时更新）。
-          </div>
-          <ul className="mt-2 grid gap-1 text-label-2">
-            <li>· 加新电脑 / 新玩家：「总览 → 玩家 → 添加玩家」，跟着三步走。</li>
-            {pro ? (
-              <>
-                <li>· 建议做一次「连接」页的一键网络调优（网卡队列、TCP 缓冲），玩家读盘更快。</li>
-                <li>· 某个玩家报「磁盘错误」：先看「日志」页，再在 TA 的电脑上对游戏盘跑一次 chkdsk。</li>
-              </>
-            ) : (
-              <>
-                <li>· 建议到「连接」页点一次「一键优化」，玩家读盘更快。</li>
-                <li>· 有玩家说游戏打不开或报磁盘错误：先看「总览」里的提醒，按提示处理；还解决不了，打开菜单底部的「专业模式」看「日志」页。</li>
-              </>
-            )}
-          </ul>
+          <div className="mt-1 text-label-2">照常用 Steam 玩；谁装了新游戏，夜里自动合并给大家</div>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" icon={<Monitor size={15} />} onClick={() => go("overview")}>
               查看总览

@@ -478,12 +478,12 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
           <span>
             {pro
               ? "脚本会：连上这块盘（开机自动连）→ 盘符沿用 Steam 里登记过的游戏库 → 在线扩到最大；以前装过的多连接计划任务会被移除。"
-              : "脚本会：连上这块游戏盘，以后开机自动连；Steam 会自动认出盘里的游戏。"}
+              : "连上这块盘，以后开机自动连"}
           </span>
           {pro && <span className="truncate">{t?.iqn}</span>}
         </div>
         <div className="flex flex-col items-start gap-2.5 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12px] sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <span className="text-label-2">Steam 显示「没有互联网连接」、某个游戏一直下载不了？在那台电脑上运行修复脚本（会先退出 Steam，修完自动打开）</span>
+          <span className="text-label-2">Steam 显示「没有互联网连接」或下载不动？</span>
           <a href={p ? api.toolScriptUrl("steamfix", p) : undefined} download className="shrink-0">
             <Button size="sm" variant="secondary" icon={<Download size={13} />} disabled={!p}>
               修复 Steam 下载
@@ -540,7 +540,7 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
       open={!!vol}
       onOpenChange={(v) => !v && onClose()}
       title="绑定玩家电脑"
-      description="绑定后只有列出的电脑能连这块盘，避免两台电脑同时写同一块盘把数据写坏"
+      description="只让列出的电脑连这块盘，防止两台电脑同时写坏数据"
       width={600}
       footer={
         <>
@@ -574,7 +574,7 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
           ))}
           {/* 普通模式不让手填 IQN：电脑连上一次就会出现在上面，点「绑定这台」 */}
           {!pro && online.length === 0 && list.length === 0 && (
-            <div className="text-[12px] text-label-2">先让那台电脑运行一次连接脚本连上，它就会出现在这里，点「绑定这台」就行。</div>
+            <div className="text-[12px] text-label-2">让那台电脑先运行一次连接脚本，它就会出现在这里</div>
           )}
           {pro && <><div className="flex gap-2">
             <Input className="flex-1" placeholder="iqn.1991-05.com.microsoft:电脑名" value={add} onChange={(ev) => setAdd(ev.target.value.trim())} />
@@ -627,13 +627,9 @@ function ExpandModal({ vol, exported, onClose }: { vol?: Volume; exported: boole
           <Input type="number" min={cur + 1} max={cap || undefined} value={size} onChange={(e) => setSize(+e.target.value)} />
         </Field>
         <div className="rounded-[12px] bg-fill px-3.5 py-2.5 text-[12.5px] leading-relaxed text-label-2">
-          扩容是瞬间完成的，不会多占空间。
-          {exported
-            ? "这块盘正给玩家用：扩完后在那台电脑上重新运行一次连接脚本，Windows 里的盘就会变大。"
-            : "这块盘现在没给玩家用，GameVault 会顺手把盘里的分区也扩满。"}
-          {vol?.role === "base" && " 克隆盘会在下次重建（合并或重置）时自动变成新容量。"}
-          <br />
-          所有游戏盘共用同一块存储空间：每块盘显示的容量可以很大，但大家实际装的游戏加起来不能超过它。
+          瞬间完成，不多占空间。
+          {exported ? "扩完后在那台电脑上再运行一次连接脚本，盘就会变大。" : ""}
+          {vol?.role === "base" && " 玩家盘下次合并时跟着变大。"}
         </div>
       </div>
     </Modal>
@@ -718,7 +714,7 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
       open={open}
       onOpenChange={(v) => !v && onClose()}
       title="新建母盘"
-      description={pro ? "精简分配，建好后不占空间；装好游戏后再为玩家建共享克隆" : "全家共用的游戏都装在这块盘上。建好后不占空间，装多少游戏占多少"}
+      description={pro ? "精简分配，建好后不占空间；装好游戏后再为玩家建共享克隆" : undefined}
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
@@ -734,21 +730,21 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
             <Segmented id="cb-eng" value={engine} onChange={setEngine} options={engines.map((e) => ({ value: e, label: e === "zfs" ? (pro ? "飞牛 ZFS 存储空间" : "飞牛存储空间") : pro ? "自建精简池（bcache）" : "GameVault 存储池" }))} />
           </Field>
         )}
-        {engines.length === 0 && <div className="text-[13px] text-label-2">没有可用的存储：先在飞牛「存储空间管理」里建一个 ZFS 存储空间（建议单独给游戏用），再回来建母盘。</div>}
+        {engines.length === 0 && <div className="text-[13px] text-label-2">先在飞牛「存储空间管理」里建一个 ZFS 存储空间</div>}
         <Field label={engine === "zfs" ? "存储空间" : pro ? "精简池" : "存储池"}>
           <Select value={p} onChange={setPool} options={engine === "zfs" ? zpools.map((x) => ({ value: x.name, label: `${zfsPoolLabel(x)} · ${layoutLabel(x.layout)} · 剩余 ${fmtBytes(x.free_bytes)}` })) : pools.map((x) => ({ value: x, label: x }))} />
         </Field>
         {zp?.fnos_snapshot_plan && (
           <div className="rounded-[12px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-3.5 py-2.5 text-[12.5px] leading-relaxed">
-            <span className="font-semibold text-orange-ink">这个存储空间开着飞牛「文件快照」（{planLabel(zp.fnos_snapshot_plan)}）。</span>
-            飞牛会把游戏盘一起拍进快照且默认不删，玩家盘改得越多，被快照占住的空间越大。建议游戏单独用一个存储空间，并在「文件快照」里关掉它的计划。
+            <span className="font-semibold text-orange-ink">开着「文件快照」（{planLabel(zp.fnos_snapshot_plan)}）</span>
+            ：会越用越占空间，建议在飞牛里关掉
           </div>
         )}
         <div className="grid gap-3.5 @psm:grid-cols-2">
           <Field label="名称" hint="字母、数字、_ 或 -">
             <Input value={nm} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="容量（GB）" hint={pro ? undefined : `${(size / 1024).toFixed(1)} TB；只是上限，不会马上占用`}>
+          <Field label="容量（GB）" hint={pro ? undefined : `${(size / 1024).toFixed(1)} TB · 装多少占多少`}>
             <Input type="number" min={10} value={size} onChange={(e) => setSize(+e.target.value)} />
           </Field>
         </div>
@@ -757,7 +753,7 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
             <Segmented id="cb-vbs" value={vbs} onChange={setVbs} options={["auto", "16K", "32K", "64K", "128K"].map((x) => ({ value: x, label: x === "auto" ? "自动" : x }))} />
           </Field>
         )}
-        {engine === "zfs" && (
+        {engine === "zfs" && pro && (
           <div className="text-[12px] leading-relaxed text-label-2">
             游戏盘会放在该存储空间下一个不挂载的 gamevault 目录里，飞牛「文件管理」和「存储空间」里都看不到，也不会多出「未挂载」的空间。读缓存交给飞牛的「SSD 缓存加速」。
           </div>

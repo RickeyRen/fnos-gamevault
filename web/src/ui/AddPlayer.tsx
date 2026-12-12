@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Check, Download, Gamepad2, Monitor, Network, UserPlus } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, Gamepad2, Monitor, MousePointerClick, Network, Send, UserPlus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/format";
 import { pagePortal, playerId, targetOf } from "../lib/setup";
 import { useData } from "../lib/store";
 import type { Overview, SystemInfo, Volume } from "../lib/types";
-import { Badge, Button, Field, LiveDot, Input, spring } from "./core";
+import { Badge, Button, Crumbs, Field, LiveDot, Input, spring } from "./core";
 import { Modal } from "./overlay";
 
 const volFull = (v: Volume) => v.full_name || v.name;
@@ -124,7 +124,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
     );
 
   return (
-    <Modal open={open} onOpenChange={(v) => !v && onClose()} title={step === 0 ? "添加玩家" : `连接${who ? `「${who}」` : ""}的电脑`} description="每台电脑一块自己的游戏盘，母盘里的游戏一开始就都有" width={600} footer={footer}>
+    <Modal open={open} onOpenChange={(v) => !v && onClose()} title={step === 0 ? "添加玩家" : `连接${who ? `「${who}」` : ""}的电脑`} width={600} footer={footer}>
       <Steps step={step} />
       <AnimatePresence mode="wait">
         <motion.div key={step} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0, transition: spring }} exit={{ opacity: 0, x: -12, transition: { duration: 0.12 } }} className="grid gap-3.5 text-[13px] leading-relaxed">
@@ -135,13 +135,12 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
               ) : baseBusy ? (
                 <Note tone="orange">母盘现在还连着一台电脑。先在那台电脑上把母盘断开（没写进去的数据会丢），再给玩家建游戏盘。</Note>
               ) : null}
-              <Field label="玩家名字" hint="用来认人，中文也行；会显示在 Windows 里这块盘的名字上">
+              <Field label="玩家名字" hint="中文也行，会显示在 Windows 的盘名上">
                 <Input autoFocus value={name} maxLength={24} placeholder="比如：小明、客厅电脑" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} />
               </Field>
-              <ul className="grid gap-1.5 rounded-[14px] bg-fill px-3.5 py-3 text-[12.5px] text-label-2">
-                <li>· 新盘从母盘「复印」出来，几秒就好，一开始不占空间；以后只有这台电脑自己装、更新的游戏才占空间。</li>
-                <li>· 一块盘只给一台电脑用。同一个人有两台电脑，也要各建一块（比如「小明」「小明-笔记本」）。</li>
-              </ul>
+              <div className="flex items-center gap-2.5 text-[12.5px] text-label-2">
+                <Monitor size={15} className="shrink-0" /> 一台电脑一块盘，母盘里的游戏一开始就都有
+              </div>
               {err && <Note tone="red">{err}</Note>}
             </>
           )}
@@ -171,13 +170,12 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                   })}
                 </div>
               </Field>
-              <div className="text-[12px] text-label-2">选那台电脑能访问到的地址就行。脚本运行时会自动改用和那台电脑同一网段的 NAS 地址（直连，不经过路由器和代理），没有同网段的才用这里选的。</div>
 
               <div className="flex flex-wrap items-center gap-3 rounded-[16px] bg-fill px-4 py-3.5">
                 <Download size={20} className="text-accent" />
                 <div className="min-w-[11rem] flex-1">
                   <div className="font-semibold">下载「{who}」的连接脚本</div>
-                  <div className="text-[12px] text-label-2">一次性的：第一次运行的那台电脑会成为这块盘的主人，7 天内有效</div>
+                  <div className="text-[12px] text-label-2">第一台运行它的电脑成为主人 · 7 天内有效</div>
                 </div>
                 <a href={url || undefined} download onClick={() => setDownloaded(true)}>
                   <Button variant="primary" icon={<Download size={15} />} disabled={!url}>
@@ -189,13 +187,16 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
               <Field label="然后在那台电脑上">
                 <ol className="grid gap-2">
                   {[
-                    <>把下载的脚本发过去（微信、U 盘、网盘都行）。</>,
-                    <>在<b>那台电脑上</b>双击运行。Windows 提示「已保护你的电脑」时点<b>「更多信息」→「仍要运行」</b>；弹出管理员确认点<b>「是」</b>。</>,
-                    <>看到绿色的「已连接」就好了，「此电脑」里会多出一块叫 Steam-… 的盘。</>,
+                    { icon: <Send size={16} />, t: "发过去", s: "微信、U 盘都行" },
+                    { icon: <MousePointerClick size={16} />, t: "双击运行", s: "被拦时点「更多信息 → 仍要运行」，再点「是」" },
+                    { icon: <CheckCircle2 size={16} />, t: "看到绿色「已连接」", s: "「此电脑」里多出一块 Steam-… 盘" },
                   ].map((x, i) => (
-                    <li key={i} className="flex gap-2.5">
-                      <span className="mt-[2px] grid h-5 w-5 shrink-0 place-items-center rounded-full bg-fill text-[11.5px] font-bold text-label-2">{i + 1}</span>
-                      <span>{x}</span>
+                    <li key={i} className="flex items-start gap-2.5">
+                      <span className="mt-[1px] shrink-0 text-accent">{x.icon}</span>
+                      <span>
+                        <b>{x.t}</b>
+                        <span className="ml-2 text-[12px] text-label-2">{x.s}</span>
+                      </span>
                     </li>
                   ))}
                 </ol>
@@ -215,17 +216,15 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                   <div className="flex items-center gap-2 font-semibold">
                     <Gamepad2 size={16} className="text-green" /> 最后一步：在那台电脑的 Steam 里添加这块盘
                   </div>
-                  <div>
-                    打开 Steam →<b>「设置 → 存储空间」</b>→ 点上方的下拉框选<b>「添加驱动器」</b>→ 选新出来的那块 Steam-… 盘。母盘里的游戏会直接显示为已安装，个别游戏第一次启动前可能要「验证文件」。
-                  </div>
-                  <div className="text-[12px] text-label-2">以后这台电脑装的新游戏、更新，每天夜里自动合并进母盘，大家共享；电脑不关机也没关系。</div>
+                  <Crumbs items={["Steam", "设置", "存储空间", "添加驱动器", "Steam-… 盘"]} />
+                  <div className="text-[12px] text-label-2">母盘里的游戏会直接显示为已安装</div>
                 </div>
               ) : (
                 <div className="grid gap-1.5 text-[12.5px] text-label-2">
                   <div className="flex items-center gap-2">
-                    <Monitor size={14} /> 这个页面会自动刷新，可以先关掉，以后在「总览 → 玩家」里点「继续连接」回来。
+                    <Monitor size={14} /> 会自动刷新；可以先关掉，以后在总览点「继续连接」回来
                   </div>
-                  <div>脚本报错连不上 NAS：回上一步换一个地址重新下载。脚本说「已经在另一台电脑上用过了」：也回上一步重新下载。</div>
+                  <div>脚本报错？回上一步换个地址重新下载</div>
                 </div>
               )}
             </>

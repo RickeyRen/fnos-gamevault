@@ -2,6 +2,7 @@ import { motion, type HTMLMotionProps } from "motion/react";
 import NumberFlow from "@number-flow/react";
 import { humanError } from "../lib/errors";
 import { useState, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { cn } from "../lib/format";
 import { GlassButton, GlassTabs } from "../components/liquid-glass";
 import { GlassInput } from "../components/liquid-glass/glass-input";
@@ -324,4 +325,18 @@ export function useCopy() {
     setTimeout(() => setCopied(false), 1600);
   };
   return { copied, copy };
+}
+
+/** 「在哪里点」的路径：一串圆角小块，用箭头连起来；比一句「打开 A →「B → C」」好读 */
+export function Crumbs({ items }: { items: ReactNode[] }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {items.map((x, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {i > 0 && <ChevronRight size={13} className="text-label-3" />}
+          <span className="rounded-full bg-fill px-2.5 py-1 text-[12.5px] font-medium">{x}</span>
+        </span>
+      ))}
+    </div>
+  );
 }
