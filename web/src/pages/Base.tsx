@@ -392,7 +392,7 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
           <Clock size={16} /> 每天自动合并
         </span>
       </CardTitle>
-      <div className={cn("flex items-baseline gap-2 transition-opacity", !schedule.enabled && "opacity-40")}>
+      <div className={cn("flex items-center gap-2 transition-opacity", !schedule.enabled && "opacity-40")}>
         <Select className="!w-36" disabled={!schedule.enabled} value={String(schedule.hour)} onChange={(v) => onChange(true, +v)} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))} />
         <span className="text-[13px] text-label-2">开始</span>
       </div>

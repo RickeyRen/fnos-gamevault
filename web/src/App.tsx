@@ -1,23 +1,20 @@
 import { Switch } from "./components/liquid-glass/controls/Switch";
 import { GlassLens } from "./components/liquid-glass";
 import { AnimatePresence, motion } from "motion/react";
+import { Menu, Moon, Sun, X } from "lucide-react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
-  Activity,
-  Cable,
-  Gauge,
-  HardDrive,
-  Layers,
-  LayoutGrid,
-  Library as LibIcon,
-  Menu,
-  Moon,
-  ScrollText,
-  Settings2,
-  Sparkles,
-  Sun,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+  DashboardSpeed01Icon,
+  DashboardSquare02Icon,
+  DatabaseIcon,
+  GameController03Icon,
+  GitMergeIcon,
+  HardDriveIcon,
+  PlugSocketIcon,
+  Settings02Icon,
+  SparklesIcon,
+  Task01Icon,
+} from "@hugeicons/core-free-icons";
 import { useEffect, useState, type ComponentType } from "react";
 import { useData, useProMode, useTheme, type ThemeMode } from "./lib/store";
 import { computeAlerts } from "./lib/derive";
@@ -40,24 +37,23 @@ export type PageKey = "setup" | "overview" | "volumes" | "base" | "library" | "c
 interface NavItem {
   key: PageKey;
   label: string;
-  icon: LucideIcon;
-  color: string; // 苹果系统色图标底
+  icon: IconSvgElement;
   page: ComponentType<{ go: (p: PageKey) => void }>;
   /** 只在专业模式下出现在侧栏（页面本身仍可通过链接打开） */
   pro?: boolean;
 }
 
 const NAV: NavItem[] = [
-  { key: "setup", label: "开始使用", icon: Sparkles, color: "#ff9f0a", page: SetupPage },
-  { key: "overview", label: "总览", icon: LayoutGrid, color: "#0a84ff", page: OverviewPage },
-  { key: "volumes", label: "游戏盘", icon: Layers, color: "#5e5ce6", page: VolumesPage },
-  { key: "base", label: "合并", icon: HardDrive, color: "#ff9f0a", page: BasePage },
-  { key: "library", label: "游戏库", icon: LibIcon, color: "#ff375f", page: LibraryPage },
-  { key: "connect", label: "连接", icon: Cable, color: "#30d158", page: ConnectPage },
-  { pro: true, key: "performance", label: "性能", icon: Gauge, color: "#64d2ff", page: PerformancePage },
-  { pro: true, key: "disks", label: "硬盘", icon: Activity, color: "#bf5af2", page: DisksPage },
-  { pro: true, key: "logs", label: "日志", icon: ScrollText, color: "#8e8e93", page: LogsPage },
-  { key: "system", label: "系统", icon: Settings2, color: "#636366", page: SystemPage },
+  { key: "setup", label: "开始使用", icon: SparklesIcon, page: SetupPage },
+  { key: "overview", label: "总览", icon: DashboardSquare02Icon, page: OverviewPage },
+  { key: "volumes", label: "游戏盘", icon: HardDriveIcon, page: VolumesPage },
+  { key: "base", label: "合并", icon: GitMergeIcon, page: BasePage },
+  { key: "library", label: "游戏库", icon: GameController03Icon, page: LibraryPage },
+  { key: "connect", label: "连接", icon: PlugSocketIcon, page: ConnectPage },
+  { pro: true, key: "performance", label: "性能", icon: DashboardSpeed01Icon, page: PerformancePage },
+  { pro: true, key: "disks", label: "硬盘", icon: DatabaseIcon, page: DisksPage },
+  { pro: true, key: "logs", label: "日志", icon: Task01Icon, page: LogsPage },
+  { key: "system", label: "系统", icon: Settings02Icon, page: SystemPage },
 ];
 
 function useHashRoute(): [PageKey, (p: PageKey) => void] {
@@ -115,14 +111,13 @@ export default function App() {
         <GlassLens value={page} orientation="vertical" />
         {NAV.filter((n) => pro || !n.pro || n.key === page).map((n) => {
           const on = n.key === page;
-          const Icon = n.icon;
           return (
             <button
               key={n.key}
               role="tab"
               aria-selected={on}
               onClick={() => navigate(n.key)}
-              className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-2 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
+              className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-3 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
             >
               {on && (
                 <span
@@ -130,9 +125,8 @@ export default function App() {
                   className="absolute inset-0 rounded-[12px] bg-white/85 shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-white/14 [[data-glass-moving]_&]:opacity-0"
                 />
               )}
-              <span className="relative grid h-7 w-7 place-items-center rounded-[8px] text-white" style={{ background: n.color }}>
-                <Icon size={15} strokeWidth={2.3} />
-              </span>
+              {/* 单色线条图标（Hugeicons），选中时变成强调色 */}
+              <HugeiconsIcon icon={n.icon} size={20} strokeWidth={1.7} className={cn("relative shrink-0 transition-colors", on ? "text-accent" : "text-label-2")} />
               <span className="relative flex-1">{n.label}</span>
               {n.key === "setup" && setup && !setup.complete && <span className="relative h-2 w-2 rounded-full bg-orange" />}
               {n.key === "overview" && crit > 0 && (

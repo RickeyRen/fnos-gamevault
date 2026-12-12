@@ -270,7 +270,7 @@ export function Select({ value, onChange, options, placeholder, disabled, classN
 }) {
   return (
     <GlassSelect
-      className={cn("w-full", className)}
+      className={cn("w-full [&>*:first-child:empty]:hidden", className)}
       value={value ?? null}
       onValueChange={(v) => v != null && onChange(v)}
       label={null}
