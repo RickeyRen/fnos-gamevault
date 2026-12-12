@@ -117,12 +117,12 @@ export default function SystemPage(_: { go: (p: PageKey) => void }) {
                 {f.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-green" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-red" />}
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold">{f.name}</div>
-                  {!f.ok && <div className="text-[12px] text-label-2">缺少：{f.missing.join("、")}{f.hint ? `。${f.hint}` : ""}</div>}
+                  {!f.ok && <div className="text-[12px] text-label-2">缺少：{(f.missing ?? []).join("、")}{f.hint ? `。${f.hint}` : ""}</div>}
                 </div>
               </div>
             ))}
           </div>
-          {pro && sys.storage_notes.length > 0 && <div className="mt-3 text-[12px] text-label-2">启动时：{sys.storage_notes.join("；")}</div>}
+          {pro && (sys.storage_notes?.length ?? 0) > 0 && <div className="mt-3 text-[12px] text-label-2">启动时：{sys.storage_notes!.join("；")}</div>}
           {sys.fnos_iscsi.present && (pro || (sys.fnos_iscsi.sync.at && !sys.fnos_iscsi.sync.ok)) && (
             <div className="mt-3 rounded-[12px] bg-fill px-3.5 py-2.5 text-[12.5px] leading-relaxed">
               <div className="font-semibold">与飞牛自带 iSCSI 共存</div>
@@ -204,6 +204,7 @@ function PasswordCard() {
 
 function BlueprintCard({ bp }: { bp: Blueprint }) {
   const { copied, copy } = useCopy();
+  if (!bp?.commands?.length) return null;
   return (
     <Card>
       <CardTitle sub="高级：需要在 NAS 终端里手动执行" right={<Button size="sm" icon={<Copy size={14} />} onClick={() => copy(bp.commands.join("\n"))}>{copied ? "已复制" : "复制命令"}</Button>}>

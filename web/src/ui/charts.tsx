@@ -177,7 +177,7 @@ export function BarsChart({
       data: labels,
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: cssVar("--chart-axis"), fontSize: 11, width: horizontal ? 110 : undefined, overflow: "truncate" as const },
+      axisLabel: { color: cssVar("--chart-axis"), fontSize: 11, width: horizontal ? 104 : undefined, overflow: "truncate" as const },
     };
     const val = {
       type: "value" as const,
@@ -216,7 +216,8 @@ export function BarsChart({
 }
 
 /** 环形图（按状态分布） */
-export function DonutChart({ items, height = 190, center }: { items: { name: string; value: number; color: string }[]; height?: number; center?: string }) {
+export function DonutChart({ items, height = 190, center, caption }: { items: { name: string; value: number; color: string }[]; height?: number; center?: string; caption?: string }) {
+  const parts = items.filter((i) => i.value > 0).length;
   const option = useMemo<EChartsOption>(
     () => ({
       animationDuration: 1100,
@@ -225,20 +226,30 @@ export function DonutChart({ items, height = 190, center }: { items: { name: str
       series: [
         {
           type: "pie",
-          radius: ["62%", "86%"],
-          padAngle: 3,
-          itemStyle: { borderRadius: 8 },
-          label: center
-            ? { show: true, position: "center", formatter: center, color: cssVar("--label"), fontSize: 22, fontWeight: 700, fontFamily: "inherit" }
-            : { show: false },
-          emphasis: { scale: true, scaleSize: 6, label: { show: !!center } },
+          radius: ["66%", "88%"],
+          // 只有一类时不要分段缺口，否则看着像断了一截
+          padAngle: parts > 1 ? 3 : 0,
+          itemStyle: { borderRadius: parts > 1 ? 8 : 0 },
+          label: { show: false },
+          emphasis: { scale: true, scaleSize: 5, label: { show: false } },
           data: items.map((i) => ({ name: i.name, value: i.value, itemStyle: { color: i.color } })),
         },
       ],
     }),
-    [items, center],
+    [items, parts],
   );
-  return <EChart option={option} height={height} />;
+  return (
+    <div className="relative">
+      <EChart option={option} height={height} />
+      {center && (
+        // 中心数字用 HTML 叠上去：字号、字体和页面一致，也能带一行说明
+        <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+          <div className="text-[30px] font-bold leading-none tracking-[-0.03em] tnum">{center}</div>
+          {caption && <div className="mt-1 text-[12px] text-label-2">{caption}</div>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ---------- 「健身」三环（SVG + 弹簧描边动画，最贴近苹果原生） ---------- */

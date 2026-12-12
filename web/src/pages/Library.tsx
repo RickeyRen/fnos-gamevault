@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, RefreshCw, Search } from "lucide-react";
+import { ChevronDown, Gamepad2, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -60,7 +60,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
   if (!o) return <Skeleton className="h-[60vh] rounded-[26px]" />;
   const scanning = o.scan_running || busy === "scan";
   const s = lib?.summary;
-  const top = lib ? [...lib.games].sort((a, b) => b.size_bytes - a.size_bytes).slice(0, 10) : [];
+  const top = lib ? lib.games.filter((g) => g.size_bytes > 0).sort((a, b) => b.size_bytes - a.size_bytes).slice(0, 10) : [];
   const reclaim = s ? s.reclaimable_duplicate_bytes + s.temp_leftover_bytes : 0;
   const counts = lib
     ? Object.entries(STATUS).map(([k, v]) => ({ key: k, name: pro ? v.label : v.plain, value: lib.games.filter((g) => g.status === k).length, color: v.color })).filter((x) => x.value > 0)
@@ -114,12 +114,12 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
 
           {pro && <div className="grid gap-3.5 @pxl:grid-cols-[360px_1fr]">
             {pro && <Card>
-              <CardTitle sub="按共享状态">分布</CardTitle>
-              <DonutChart items={counts} height={200} center={`${s.total_unique_games}`} />
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <CardTitle>分布</CardTitle>
+              <DonutChart items={counts} height={200} center={`${s.total_unique_games}`} caption="款游戏" />
+              <div className="mt-3 grid gap-1.5">
                 {counts.map((c) => (
-                  <div key={c.name} className="flex items-center gap-2 text-[12.5px]">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: c.color }} />
+                  <div key={c.name} className="flex items-center gap-2.5 text-[13px]">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.color }} />
                     <span className="flex-1">{c.name}</span>
                     <b className="tnum">{c.value}</b>
                   </div>
@@ -178,16 +178,22 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                       className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-3 text-left hover:bg-fill @pmd:grid-cols-[minmax(0,1fr)_120px_140px_100px_20px]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        {/* 非 Steam 游戏没有封面：用首字占位，免得行首空一块 */}
-                        <div className="relative grid h-[34px] w-[90px] shrink-0 place-items-center overflow-hidden rounded-[8px] bg-fill text-[15px] font-bold text-label-3">
-                          {[...g.name][0]}
+                        {/* 没有封面时显示一个手柄图标，不放首字（「007」会变成一个孤零零的「0」） */}
+                        <div className="relative grid h-[34px] w-[90px] shrink-0 place-items-center overflow-hidden rounded-[8px] bg-fill text-label-3">
+                          <Gamepad2 size={17} strokeWidth={1.6} />
                           {g.appid && (
                             <img
                               src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`}
                               alt=""
                               loading="lazy"
+                              crossOrigin="anonymous"
                               className="absolute inset-0 h-full w-full object-cover"
-                              onError={(e) => ((e.target as HTMLImageElement).style.display = "none")}
+                              onLoad={(e) => isBlankCover(e.target as HTMLImageElement) && ((e.target as HTMLImageElement).style.display = "none")}
+                              onError={(e) => {
+                                // 没有图就露出下面的手柄图标
+                                const img = e.target as HTMLImageElement;
+                                img.style.display = "none";
+                              }}
                             />
                           )}
                         </div>
@@ -242,4 +248,26 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
       )}
     </Page>
   );
+}
+
+/** Steam 对新上架的游戏，旧封面地址会返回一张纯灰占位图：抽几个像素看颜色是否几乎一样，一样就当没有封面 */
+function isBlankCover(img: HTMLImageElement) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 6;
+    const x = c.getContext("2d");
+    if (!x) return false;
+    x.drawImage(img, 0, 0, 16, 6);
+    const d = x.getImageData(0, 0, 16, 6).data;
+    let min = 255, max = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    return max - min < 12;
+  } catch {
+    return false;
+  }
 }

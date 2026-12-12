@@ -410,7 +410,8 @@ def scan_all_volumes(volumes: List[Dict[str, Any]]) -> Dict[str, Any]:
         non_clone_player_insts = [x for x in insts if not x["is_clone"] and x["role"] != "base"]
         build_ids = {x["buildid"] for x in insts if x["buildid"]}
 
-        if (len(clone_insts) >= 2 or (len(clone_insts) >= 1 and len(base_insts) >= 1)) and len(non_clone_player_insts) == 0:
+        # 在母盘里的游戏就是全家共享的，哪怕暂时还没有玩家盘（刚建好母盘、或玩家盘正在重建时）
+        if (len(clone_insts) >= 2 or len(base_insts) >= 1) and len(non_clone_player_insts) == 0:
             # Physically shared via snapshot/clone!
             if len(build_ids) > 1:
                 status = "shared_drifted"
