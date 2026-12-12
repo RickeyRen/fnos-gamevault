@@ -129,12 +129,12 @@ export default function App() {
               role="tab"
               aria-selected={on}
               onClick={() => navigate(n.key)}
-              className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-3 text-left text-[14px] font-medium transition-colors", on ? "text-label" : "text-label-2 hover:text-label")}
+              className={cn("relative flex h-10 shrink-0 items-center [@media(max-height:680px)]:h-9 gap-3 rounded-[12px] px-3 text-left text-[14px] font-medium transition-colors", on ? "text-label [[data-glass-traveling]_&]:text-label-2" : "text-label-2 hover:text-label")}
             >
               {on && (
                 <span
                   data-glass-highlight
-                  className="absolute inset-0 rounded-[12px] bg-white/85 shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-white/14 [[data-glass-moving]_&]:opacity-0"
+                  className="absolute inset-0 rounded-[12px] bg-white shadow-[0_1px_4px_rgba(0,0,0,.08)] dark:bg-[#34353b] [[data-glass-moving]_&]:opacity-0"
                 />
               )}
               {/* 单色线条图标（Hugeicons），选中时变成强调色 */}
@@ -198,7 +198,7 @@ export default function App() {
                   onClick={() => (t.key === "more" ? setDrawer(true) : navigate(t.key))}
                   className={cn("relative flex h-[54px] flex-col items-center justify-center gap-[3px] rounded-[24px] text-[10.5px] font-medium transition-colors", on ? "text-accent" : "text-label-2")}
                 >
-                  {on && <span data-glass-highlight className="absolute inset-0 rounded-[24px] bg-white/80 dark:bg-white/14 [[data-glass-moving]_&]:opacity-0" />}
+                  {on && <span data-glass-highlight className="absolute inset-0 rounded-[24px] bg-white dark:bg-[#3a3b41] [[data-glass-moving]_&]:opacity-0" />}
                   <HugeiconsIcon icon={t.icon} size={22} strokeWidth={1.7} className="relative" />
                   <span className="relative">{t.label}</span>
                   {t.dot && <span className={cn("absolute top-2 right-[calc(50%-18px)] h-2 w-2 rounded-full", t.dot)} />}

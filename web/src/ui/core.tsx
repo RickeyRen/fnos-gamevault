@@ -127,7 +127,7 @@ export function Segmented<T extends string>({ value, onChange, options, id, size
       value={value}
       onValueChange={onChange}
       options={options}
-      highlightClassName="bg-white dark:bg-white/20"
+      highlightClassName="bg-white dark:bg-[#3a3b41]"
     />
   );
 }
