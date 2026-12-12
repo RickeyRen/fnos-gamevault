@@ -2,7 +2,7 @@ import { Check, KeyRound } from "lucide-react";
 import { useState } from "react";
 import { api, session } from "../lib/api";
 import { useToast } from "./overlay";
-import { Button, Field, inputCls } from "./core";
+import { Button, Field, Input } from "./core";
 
 /**
  * 设置 / 修改管理密码。
@@ -56,15 +56,15 @@ export function PasswordForm({ onDone }: { onDone?: () => void }) {
       </div>
       {needOld && (
         <Field label="当前密码">
-          <input className={inputCls} type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />
+          <Input type="password" autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />
         </Field>
       )}
       <div className="grid gap-3 @psm:grid-cols-2">
         <Field label={isSet ? "新密码（至少 8 位）" : "管理密码（至少 8 位）"}>
-          <input className={inputCls} type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} />
+          <Input type="password" autoComplete="new-password" value={nw} onChange={(e) => setNw(e.target.value)} />
         </Field>
         <Field label="再输一次">
-          <input className={inputCls} type="password" autoComplete="new-password" value={nw2} onChange={(e) => setNw2(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          <Input type="password" autoComplete="new-password" value={nw2} onChange={(e) => setNw2(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
         </Field>
       </div>
       {err && <div className="text-[12.5px] text-red">{err}</div>}

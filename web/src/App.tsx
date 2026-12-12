@@ -1,5 +1,5 @@
 import { Switch } from "./components/liquid-glass/controls/Switch";
-import { GlassCard, GlassLens } from "./components/liquid-glass";
+import { GlassLens } from "./components/liquid-glass";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -174,10 +174,11 @@ export default function App() {
       {/* 彩色背景固定在屏幕上：滚动时玻璃底下的颜色在变，折射和模糊才看得出来 */}
       <div aria-hidden className="wash pointer-events-none fixed inset-0 -z-10" />
       {/* 桌面：悬浮玻璃侧栏 */}
-      <GlassCard tint={0.55} className="!fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] lg:block">{sidebar}</GlassCard>
+      {/* 库的规则：侧栏、顶栏这类布局面板用普通磨砂面板，玻璃留给按钮、切换、卡片这些控件 */}
+      <aside className="fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)] lg:block">{sidebar}</aside>
 
       {/* 手机：顶栏 + 抽屉 */}
-      <GlassCard tint={0.6} className="!sticky top-0 z-30 flex h-14 items-center gap-3 rounded-none px-4 lg:hidden">
+      <header className="sticky top-2 z-30 mx-3 mt-2 flex h-14 items-center gap-3 px-3 lg:hidden rounded-[22px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)]">
         <button onClick={() => setDrawer(true)} className="grid h-9 w-9 place-items-center rounded-full bg-fill" aria-label="打开菜单">
           <Menu size={18} />
         </button>
@@ -185,7 +186,7 @@ export default function App() {
         <div className="ml-auto">
           <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
         </div>
-      </GlassCard>
+      </header>
       <AnimatePresence>
         {drawer && (
           <>
@@ -199,7 +200,7 @@ export default function App() {
               <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭菜单">
                 <X size={16} />
               </button>
-              <GlassCard tint={0.65} className="h-full rounded-[26px]">{sidebar}</GlassCard>
+              <div className="h-full rounded-[26px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)]">{sidebar}</div>
             </motion.aside>
           </>
         )}

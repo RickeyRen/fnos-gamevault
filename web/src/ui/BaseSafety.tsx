@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { fmtBytes, fmtTime } from "../lib/format";
 import type { SafetyInfo, SystemInfo } from "../lib/types";
-import { Button, Card, CardTitle, Spinner, inputCls } from "./core";
+import { Button, Card, CardTitle, Spinner, Select } from "./core";
 import { Modal, useToast } from "./overlay";
 
 /** 母盘安全：合并前的还原点 + 母盘体检（在一台玩家电脑上对母盘副本跑 chkdsk）。 */
@@ -86,13 +86,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
                 <>
                   <div className="text-label-2">母盘副本已准备好。下载体检脚本，拷到任意一台玩家电脑上双击运行（会弹管理员确认）。体检不碰那台电脑自己的游戏盘，但检查期间磁盘会比较忙。</div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <select className={inputCls + " !w-auto"} value={p} onChange={(e) => setPortal(e.target.value)}>
-                      {ips.map((x) => (
-                        <option key={x.ip} value={x.ip}>
-                          {x.ip}（{x.iface}）
-                        </option>
-                      ))}
-                    </select>
+                    <Select className="!w-auto min-w-[16rem]" value={p} onChange={setPortal} options={ips.map((x) => ({ value: x.ip, label: `${x.ip}（${x.iface}）` }))} />
                     <a href={p ? api.toolScriptUrl("check", p) : undefined} download>
                       <Button size="sm" variant="primary" icon={<Download size={13} />} disabled={!p}>
                         下载体检脚本

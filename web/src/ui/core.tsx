@@ -1,8 +1,10 @@
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { humanError } from "../lib/errors";
-import { useEffect, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ChangeEvent, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { cn } from "../lib/format";
 import { GlassButton, GlassCard, GlassTabs } from "../components/liquid-glass";
+import { GlassInput } from "../components/liquid-glass/glass-input";
+import { GlassSelect } from "../components/liquid-glass/glass-select";
 
 /* ---------- 动效预设：苹果式弹簧 ---------- */
 export const spring = { type: "spring", stiffness: 380, damping: 32, mass: 0.8 } as const;
@@ -89,28 +91,12 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   loading?: boolean;
 };
 export function Button({ variant = "secondary", size = "md", icon, loading, className, children, disabled, ...rest }: BtnProps) {
-  // ghost 是文字链接式的轻按钮，用在卡片角落，不套玻璃（库的建议：密集处只给关键操作用玻璃）
-  if (variant === "ghost") {
-    return (
-      <button
-        disabled={disabled || loading}
-        className={cn(
-          "inline-flex select-none items-center justify-center gap-1.5 rounded-full font-semibold whitespace-nowrap text-accent-ink transition-colors hover:bg-fill disabled:opacity-45",
-          size === "sm" ? "h-8 px-3 text-[12.5px]" : "h-9 px-4 text-[13px]",
-          className,
-        )}
-        {...rest}
-      >
-        {loading ? <Spinner /> : icon}
-        {children}
-      </button>
-    );
-  }
   const tinted = variant === "primary" || variant === "danger";
+  const ghost = variant === "ghost";
   return (
     <GlassButton
       material={tinted ? "tinted" : "clear"}
-      size={size === "sm" ? "sm" : "md"}
+      size={size === "sm" || ghost ? "sm" : "md"}
       icon={loading ? <Spinner /> : icon}
       iconPosition="start"
       disabled={disabled || loading}
@@ -119,6 +105,7 @@ export function Button({ variant = "secondary", size = "md", icon, loading, clas
         size === "sm" ? "text-[12.5px]" : "text-[13px]",
         variant === "primary" && "bg-[#0a84ff] text-white",
         variant === "danger" && "bg-[#ff3b30] text-white",
+        ghost && "text-[#0a84ff] dark:text-[#409cff]",
         className,
       )}
       {...(rest as object)}
@@ -161,8 +148,10 @@ const tone = {
   indigo: "text-indigo bg-[color-mix(in_srgb,var(--indigo)_16%,transparent)]",
 };
 export type Tone = keyof typeof tone;
+/** 状态标签保持普通元素：库的 GlassBadge 是让一个英文短词在玻璃里循环流动的，文字会重复、被截断，
+ *  库的文档也写明「状态信息用普通元素」。这里只给它加一层玻璃似的高光边。 */
 export const Badge = ({ t = "gray", children, className }: { t?: Tone; children: ReactNode; className?: string }) => (
-  <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[11.5px] font-semibold whitespace-nowrap", tone[t], className)}>{children}</span>
+  <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[11.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,.55),inset_0_0_0_.5px_rgba(255,255,255,.35)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,.14)]", tone[t], className)}>{children}</span>
 );
 
 export function LiveDot({ on = true, color = "var(--green)" }: { on?: boolean; color?: string }) {
@@ -246,6 +235,55 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 }
 export const inputCls =
   "h-9 rounded-[11px] border border-sep bg-[var(--glass-strong)] px-3 text-[13px] pointer-coarse:h-10 pointer-coarse:text-[16px] text-label outline-none transition focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_25%,transparent)]";
+
+type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size" | "value" | "defaultValue" | "onChange"> & {
+  value?: string | number;
+  size?: "sm" | "md" | "lg";
+  start?: ReactNode;
+  onChange?: (e: ChangeEvent<HTMLInputElement>) => void;
+};
+/** 玻璃输入框（库的 GlassInput）。onChange 仍按原生的 e.target.value 用，页面不用改写法 */
+export function Input({ value, onChange, size = "md", className, start, ...rest }: InputProps) {
+  return (
+    <GlassInput
+      size={size}
+      start={start}
+      clearLabel="清空"
+      clearable={rest.type !== "password" && rest.type !== "number"}
+      className={cn("w-full", className)}
+      inputClassName="!outline-none !ring-0 !shadow-none !border-0 bg-transparent pointer-coarse:text-[16px]"
+      value={value === undefined ? undefined : String(value)}
+      onValueChange={(v: string) => onChange?.({ target: { value: v } } as ChangeEvent<HTMLInputElement>)}
+      {...(rest as object)}
+    />
+  );
+}
+
+/** 玻璃下拉选择（库的 GlassSelect） */
+export function Select({ value, onChange, options, placeholder, disabled, className }: {
+  value: string | null | undefined;
+  onChange: (v: string) => void;
+  options: { value: string; label: ReactNode; disabled?: boolean }[];
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <GlassSelect
+      className={cn("w-full", className)}
+      value={value ?? null}
+      onValueChange={(v) => v != null && onChange(v)}
+      label={null}
+      options={options}
+      placeholder={placeholder}
+      disabled={disabled}
+    />
+  );
+}
+
+/** 多行输入：库里没有，按玻璃输入框的样子做 */
+export const textareaCls =
+  "min-h-20 w-full rounded-[20px] border border-white/60 bg-white/55 px-4 py-2.5 text-[13px] text-label shadow-[inset_0_1px_0_rgba(255,255,255,.7)] outline-none backdrop-blur-md transition focus:border-accent pointer-coarse:text-[16px] dark:border-white/15 dark:bg-white/10";
 
 /** 页面容器：子元素依次浮现 */
 export function Page({ children, className }: { children: ReactNode; className?: string }) {

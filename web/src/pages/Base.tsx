@@ -12,7 +12,7 @@ import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
 import { Modal } from "../ui/overlay";
 import { SafetyCard } from "../ui/BaseSafety";
-import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, inputCls } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, Input, Select } from "../ui/core";
 
 export default function BasePage({ go }: { go: (p: PageKey) => void }) {
   const toast = useToast();
@@ -393,18 +393,7 @@ function ScheduleCard({ schedule, onChange, last }: { schedule: { enabled: boole
         </span>
       </CardTitle>
       <div className={cn("flex items-baseline gap-2 transition-opacity", !schedule.enabled && "opacity-40")}>
-        <select
-          value={schedule.hour}
-          disabled={!schedule.enabled}
-          onChange={(e) => onChange(true, +e.target.value)}
-          className="rounded-[12px] bg-fill px-2 py-1 text-[34px] font-bold tracking-[-0.03em] outline-none"
-        >
-          {Array.from({ length: 24 }, (_, h) => (
-            <option key={h} value={h}>
-              {String(h).padStart(2, "0")}:00
-            </option>
-          ))}
-        </select>
+        <Select className="!w-36" disabled={!schedule.enabled} value={String(schedule.hour)} onChange={(v) => onChange(true, +v)} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))} />
         <span className="text-[13px] text-label-2">开始</span>
       </div>
       <label className={cn("mt-3 flex items-start gap-2 text-[12.5px] transition-opacity", !schedule.enabled && "opacity-40")}>
@@ -625,7 +614,7 @@ function ImportCard({ disabled, onStarted }: { disabled: boolean; onStarted: () 
         <div className="grid gap-2.5">
           {rows.map((r, i) => (
             <div key={i} className="grid items-center gap-2 @psm:grid-cols-[140px_minmax(0,1fr)_auto_auto]">
-              <input className={inputCls} value={r.name} placeholder="来源名" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <Input value={r.name} placeholder="来源名" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
               <div className="truncate rounded-[12px] bg-fill px-3 py-2 text-[13px]">{r.path || <span className="text-label-3">未选择目录</span>}</div>
               <Button size="sm" icon={<Folder size={13} />} onClick={() => setPicking(i)}>选择</Button>
               <Button size="sm" variant="danger" icon={<Trash2 size={13} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>{""}</Button>
@@ -666,7 +655,7 @@ function DirPicker({ open, onClose, onPick }: { open: boolean; onClose: () => vo
     >
       <div className="grid gap-1.5 text-[13px]">
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) go(typed.trim()); }}>
-          <input className={inputCls} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="也可以粘贴路径，如：存储空间 3/备份/游戏" />
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="也可以粘贴路径，如：存储空间 3/备份/游戏" />
           <Button type="submit" disabled={!typed.trim()}>前往</Button>
         </form>
         {err && <div className="text-red">{err}</div>}

@@ -2,7 +2,8 @@ import { motion } from "motion/react";
 import { LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AUTH_EVENT, api, session } from "../lib/api";
-import { Button, Field, inputCls, spring } from "./core";
+import { Button, Field, Input, spring } from "./core";
+import { GlassCard } from "../components/liquid-glass";
 
 type State = "loading" | "setup" | "login" | "ok" | "down";
 
@@ -60,8 +61,9 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={spring}
-        className="glass-strong w-full max-w-[380px] rounded-[28px] p-7"
+        className="w-full max-w-[380px]"
       >
+        <GlassCard tint={0.7} className="rounded-[28px] p-7">
         <div className="mb-5 flex items-center gap-3">
           <img src="./icon.svg" alt="" className="h-11 w-11 rounded-[11px] shadow-[0_4px_12px_rgba(10,132,255,.25)]" />
           <div>
@@ -84,11 +86,11 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
               </div>
             )}
             <Field label={setup ? "管理密码（至少 8 位）" : "管理密码"}>
-              <input className={inputCls} type="password" autoFocus autoComplete={setup ? "new-password" : "current-password"} value={pw} onChange={(e) => setPw(e.target.value)} />
+              <Input type="password" autoFocus autoComplete={setup ? "new-password" : "current-password"} value={pw} onChange={(e) => setPw(e.target.value)} />
             </Field>
             {setup && (
               <Field label="再输一次">
-                <input className={inputCls} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+                <Input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
               </Field>
             )}
             {err && <div className="text-[12.5px] text-red">{err}</div>}
@@ -97,6 +99,7 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
             </Button>
           </div>
         )}
+        </GlassCard>
       </motion.form>
     </div>
   );

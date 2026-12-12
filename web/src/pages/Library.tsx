@@ -8,7 +8,7 @@ import { useData, useProMode } from "../lib/store";
 import { useAction } from "../lib/useAction";
 import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { Game } from "../lib/types";
-import { Badge, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, inputCls, type Tone } from "../ui/core";
+import { Badge, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Input, type Tone } from "../ui/core";
 import { BarsChart, DonutChart } from "../ui/charts";
 import { BytesStat } from "./Overview";
 
@@ -142,9 +142,8 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
 
           <Card pad={false} className="overflow-hidden">
             <div className="flex flex-wrap items-center gap-2.5 px-5 pt-5 pb-3">
-              <div className="relative min-w-[200px] flex-1">
-                <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-label-3" />
-                <input className={cn(inputCls, "w-full rounded-full pl-9")} placeholder={pro ? "搜索游戏、AppID、玩家" : "搜索游戏或玩家"} value={q} onChange={(e) => setQ(e.target.value)} />
+              <div className="min-w-[200px] flex-1">
+                <Input start={<Search size={15} />} placeholder={pro ? "搜索游戏、AppID、玩家" : "搜索游戏或玩家"} value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
               <Segmented<Filter>
                 id="lib-filter"

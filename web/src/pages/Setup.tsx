@@ -14,7 +14,7 @@ import { PasswordForm } from "../ui/PasswordForm";
 import { fmtBytes, cn } from "../lib/format";
 import { INSTALL_KEY, pagePortal, setupState, type PlayerState } from "../lib/setup";
 import type { Overview, ZfsPool } from "../lib/types";
-import { Badge, Button, Card, Field, LiveDot, Page, Skeleton, inputCls, spring } from "../ui/core";
+import { Badge, Button, Card, Field, LiveDot, Page, Skeleton, Select, spring } from "../ui/core";
 import { zfsPoolLabel } from "./Volumes";
 
 /* ---------- 术语：虚线下划线，点一下看大白话解释 ---------- */
@@ -327,14 +327,7 @@ function BaseStep({ o }: { o: Overview }) {
       </div>
       {choices.length > 1 && (
         <Field label="放在哪个存储空间">
-          <select className={inputCls} value={c.key} onChange={(e) => setKey(e.target.value)}>
-            {choices.map((x, i) => (
-              <option key={x.key} value={x.key}>
-                {x.label} · 剩余 {fmtBytes(x.free)}
-                {i === 0 ? "（推荐）" : ""}
-              </option>
-            ))}
-          </select>
+          <Select value={c.key} onChange={setKey} options={choices.map((x, i) => ({ value: x.key, label: `${x.label} · 剩余 ${fmtBytes(x.free)}${i === 0 ? "（推荐）" : ""}` }))} />
         </Field>
       )}
       <Field label="容量">

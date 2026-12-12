@@ -7,9 +7,9 @@ import { friendlyName } from "../lib/derive";
 import { api } from "../lib/api";
 import { useData, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { useAction } from "../lib/useAction";
-import { fmtBytes, fmtRate, fmtTime, cn } from "../lib/format";
+import { fmtBytes, fmtRate, fmtTime } from "../lib/format";
 import type { BenchItem } from "../lib/types";
-import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, inputCls } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 
@@ -114,18 +114,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
           <CardTitle
             sub="读 + 写"
             right={
-              <select
-                className={cn(inputCls, "h-8 max-w-[150px] text-[12px]")}
-                value=""
-                onChange={(e) => e.target.value && setDevSel([...new Set([...devs, e.target.value])])}
-              >
-                <option value="">添加设备…</option>
-                {allDevs.filter((d) => !devs.includes(d)).map((d) => (
-                  <option key={d} value={d}>
-                    {volName(d)}
-                  </option>
-                ))}
-              </select>
+              <Select className="!w-48" placeholder="添加设备…" value={null} onChange={(v) => setDevSel([...new Set([...devs, v])])} options={allDevs.filter((d) => !devs.includes(d)).map((d) => ({ value: d, label: volName(d) }))} />
             }
           >
             磁盘吞吐
@@ -207,13 +196,7 @@ function Bench() {
         sub="只读、无损，约 10 秒；玩家在线时结果会偏低"
         right={
           <div className="flex items-center gap-2">
-            <select className={cn(inputCls, "h-8 text-[12px]")} value={sel?.device_path ?? ""} onChange={(e) => setDev(e.target.value)}>
-              {vols.map((v) => (
-                <option key={v.id} value={v.device_path}>
-                  {friendlyName(v)}
-                </option>
-              ))}
-            </select>
+            <Select className="!w-56" value={sel?.device_path ?? ""} onChange={setDev} options={vols.map((v) => ({ value: v.device_path, label: friendlyName(v) }))} />
             <Button
               size="sm"
               variant="primary"

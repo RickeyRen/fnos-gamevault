@@ -10,7 +10,7 @@ import { useAction } from "../lib/useAction";
 import { friendlyName, roleLabel } from "../lib/derive";
 import { fmtBytes, fmtPct, cn } from "../lib/format";
 import type { Engine, ExportInfo, SystemInfo, Target, Volume, ZfsPool } from "../lib/types";
-import { Badge, Bar, Button, Card, CardTitle, Empty, Field, LiveDot, Page, Segmented, Skeleton, inputCls, type Tone } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, Field, LiveDot, Page, Segmented, Skeleton, Input, Select, textareaCls, type Tone } from "../ui/core";
 import { Modal } from "../ui/overlay";
 import { AddPlayerModal } from "../ui/AddPlayer";
 import { MoreMenu } from "../ui/menu";
@@ -357,26 +357,19 @@ function RoleModal({ vol, bases, onClose }: { vol?: Volume; bases: Volume[]; onC
         </Field>
         <div className="grid gap-3.5 @psm:grid-cols-2">
           <Field label="玩家">
-            <input className={inputCls} value={form.owner} onChange={set("owner")} placeholder="玩家名字" />
+            <Input value={form.owner} onChange={set("owner")} placeholder="玩家名字" />
           </Field>
           <Field label="显示名称">
-            <input className={inputCls} value={form.display_name} onChange={set("display_name")} placeholder="可选" />
+            <Input value={form.display_name} onChange={set("display_name")} placeholder="可选" />
           </Field>
         </div>
         {form.role === "clone" && (
           <Field label="所属母盘">
-            <select className={inputCls} value={form.parent_base} onChange={set("parent_base")}>
-              <option value="">—</option>
-              {bases.map((b) => (
-                <option key={b.id} value={volFull(b)}>
-                  {friendlyName(b)}
-                </option>
-              ))}
-            </select>
+            <Select value={form.parent_base} onChange={(v) => setForm({ ...form, parent_base: v })} options={[{ value: "", label: "—" }, ...bases.map((b) => ({ value: volFull(b), label: friendlyName(b) }))]} />
           </Field>
         )}
         <Field label="备注">
-          <textarea className={cn(inputCls, "h-20 py-2")} value={form.notes} onChange={set("notes")} />
+          <textarea className={textareaCls} value={form.notes} onChange={set("notes")} />
         </Field>
       </div>
     </Modal>
@@ -477,14 +470,7 @@ export function ScriptModal({ vol, targets, onClose }: { vol?: Volume; targets: 
           </div>
         ) : (
         <Field label="走哪个网口" hint="选玩家电脑能直接访问、速度最快的那个 IP">
-          <select className={inputCls} value={p} onChange={(e) => setPortal(e.target.value)}>
-            {ips.map((x) => (
-              <option key={x.ip} value={x.ip}>
-                {x.ip}（{x.iface}
-                {x.speed_mbps ? `，${x.speed_mbps >= 1000 ? x.speed_mbps / 1000 + "G" : x.speed_mbps + "M"}` : ""}）
-              </option>
-            ))}
-          </select>
+          <Select value={p} onChange={setPortal} options={ips.map((x) => ({ value: x.ip, label: `${x.ip}（${x.iface}${x.speed_mbps ? `，${x.speed_mbps >= 1000 ? x.speed_mbps / 1000 + "G" : x.speed_mbps + "M"}` : ""}）` }))} />
         </Field>
         )}
         {pro && <label className="flex items-start gap-2 rounded-[12px] bg-fill px-3 py-2.5">
@@ -597,7 +583,7 @@ function AccessModal({ vol, targets, exports, onClose }: { vol?: Volume; targets
             <div className="text-[12px] text-label-2">先让那台电脑运行一次连接脚本连上，它就会出现在这里，点「绑定这台」就行。</div>
           )}
           {pro && <><div className="flex gap-2">
-            <input className={inputCls + " flex-1"} placeholder="iqn.1991-05.com.microsoft:电脑名" value={add} onChange={(ev) => setAdd(ev.target.value.trim())} />
+            <Input className="flex-1" placeholder="iqn.1991-05.com.microsoft:电脑名" value={add} onChange={(ev) => setAdd(ev.target.value.trim())} />
             <Button disabled={!add || list.includes(add)} onClick={() => { setList([...list, add]); setAdd(""); }}>添加</Button>
           </div>
           <div className="text-[12px] text-label-2">Windows 电脑的标识在「iSCSI 发起程序 → 配置 → 发起程序名称」，一般是 iqn.1991-05.com.microsoft:电脑名。</div></>}
@@ -644,7 +630,7 @@ function ExpandModal({ vol, exported, onClose }: { vol?: Volume; exported: boole
     >
       <div className="grid gap-3.5 text-[13px]">
         <Field label="新容量（GB）" hint={cap ? `所在池实际容量 ${cap} GB，不能超过` : undefined}>
-          <input className={inputCls} type="number" min={cur + 1} max={cap || undefined} value={size} onChange={(e) => setSize(+e.target.value)} />
+          <Input type="number" min={cur + 1} max={cap || undefined} value={size} onChange={(e) => setSize(+e.target.value)} />
         </Field>
         <div className="rounded-[12px] bg-fill px-3.5 py-2.5 text-[12.5px] leading-relaxed text-label-2">
           扩容是瞬间完成的，不会多占空间。
@@ -703,7 +689,7 @@ function DeleteModal({ vol, all, targets, onClose }: { vol?: Volume; all: Volume
         <Row k="导出" v={t ? (online ? <span className="text-red">玩家在线，先让对方断开</span> : "已导出，删除前会自动取消导出") : "未导出"} />
         {kids.length > 0 && <div className="rounded-[12px] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-3 py-2.5 text-red">还有克隆盘依赖它：{kids.map((k) => k.name).join("、")}。先删掉这些克隆盘。</div>}
         <Field label={`输入卷名「${vol?.name ?? ""}」确认`}>
-          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
       </div>
     </Modal>
@@ -756,15 +742,7 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
         )}
         {engines.length === 0 && <div className="text-[13px] text-label-2">没有可用的存储：先在飞牛「存储空间管理」里建一个 ZFS 存储空间（建议单独给游戏用），再回来建母盘。</div>}
         <Field label={engine === "zfs" ? "存储空间" : pro ? "精简池" : "存储池"}>
-          <select className={inputCls} value={p} onChange={(e) => setPool(e.target.value)}>
-            {engine === "zfs"
-              ? zpools.map((x) => (
-                  <option key={x.name} value={x.name}>
-                    {zfsPoolLabel(x)} · {layoutLabel(x.layout)} · 剩余 {fmtBytes(x.free_bytes)}
-                  </option>
-                ))
-              : pools.map((x) => <option key={x}>{x}</option>)}
-          </select>
+          <Select value={p} onChange={setPool} options={engine === "zfs" ? zpools.map((x) => ({ value: x.name, label: `${zfsPoolLabel(x)} · ${layoutLabel(x.layout)} · 剩余 ${fmtBytes(x.free_bytes)}` })) : pools.map((x) => ({ value: x, label: x }))} />
         </Field>
         {zp?.fnos_snapshot_plan && (
           <div className="rounded-[12px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-3.5 py-2.5 text-[12.5px] leading-relaxed">
@@ -774,10 +752,10 @@ function CreateBaseModal({ open, onClose }: { open: boolean; onClose: () => void
         )}
         <div className="grid gap-3.5 @psm:grid-cols-2">
           <Field label="名称" hint="字母、数字、_ 或 -">
-            <input className={inputCls} value={nm} onChange={(e) => setName(e.target.value)} />
+            <Input value={nm} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="容量（GB）" hint={pro ? undefined : `${(size / 1024).toFixed(1)} TB；只是上限，不会马上占用`}>
-            <input className={inputCls} type="number" min={10} value={size} onChange={(e) => setSize(+e.target.value)} />
+            <Input type="number" min={10} value={size} onChange={(e) => setSize(+e.target.value)} />
           </Field>
         </div>
         {engine === "zfs" && pro && (
@@ -830,20 +808,14 @@ function CreateCloneModal({ open, onClose }: { open: boolean; onClose: () => voi
       ) : (
         <div className="grid gap-3.5">
           <Field label="母盘">
-            <select className={inputCls} value={base?.id} onChange={(e) => setBaseId(e.target.value)}>
-              {bases.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {friendlyName(b)}（{engineLabel(b.engine)}，已用 {fmtBytes(b.used_bytes)}）
-                </option>
-              ))}
-            </select>
+            <Select value={base?.id} onChange={setBaseId} options={bases.map((b) => ({ value: b.id, label: `${friendlyName(b)}（${engineLabel(b.engine)}，已用 ${fmtBytes(b.used_bytes)}）` }))} />
           </Field>
           <div className="grid gap-3.5 @psm:grid-cols-2">
             <Field label="玩家" hint="字母、数字、_ 或 -">
-              <input className={inputCls} value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="如 xiaoming" />
+              <Input value={player} onChange={(e) => setPlayer(e.target.value)} placeholder="如 xiaoming" />
             </Field>
             <Field label="卷名">
-              <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder={auto || "自动生成"} />
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={auto || "自动生成"} />
             </Field>
           </div>
         </div>

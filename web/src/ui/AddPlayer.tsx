@@ -6,7 +6,7 @@ import { cn } from "../lib/format";
 import { pagePortal, playerId, targetOf } from "../lib/setup";
 import { useData } from "../lib/store";
 import type { Overview, SystemInfo, Volume } from "../lib/types";
-import { Badge, Button, Field, LiveDot, inputCls, spring } from "./core";
+import { Badge, Button, Field, LiveDot, Input, spring } from "./core";
 import { Modal } from "./overlay";
 
 const volFull = (v: Volume) => v.full_name || v.name;
@@ -136,7 +136,7 @@ export function AddPlayerModal({ open, onClose, volumeId, onCreated }: { open: b
                 <Note tone="orange">母盘现在还连着一台电脑。先在那台电脑上把母盘断开（没写进去的数据会丢），再给玩家建游戏盘。</Note>
               ) : null}
               <Field label="玩家名字" hint="用来认人，中文也行；会显示在 Windows 里这块盘的名字上">
-                <input autoFocus className={inputCls} value={name} maxLength={24} placeholder="比如：小明、客厅电脑" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} />
+                <Input autoFocus value={name} maxLength={24} placeholder="比如：小明、客厅电脑" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} />
               </Field>
               <ul className="grid gap-1.5 rounded-[14px] bg-fill px-3.5 py-3 text-[12.5px] text-label-2">
                 <li>· 新盘从母盘「复印」出来，几秒就好，一开始不占空间；以后只有这台电脑自己装、更新的游戏才占空间。</li>
