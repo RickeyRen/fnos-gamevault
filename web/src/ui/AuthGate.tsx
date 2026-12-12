@@ -3,7 +3,6 @@ import { LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AUTH_EVENT, api, session } from "../lib/api";
 import { Button, Field, Input, spring } from "./core";
-import { GlassCard } from "../components/liquid-glass";
 
 type State = "loading" | "setup" | "login" | "ok" | "down";
 
@@ -63,7 +62,7 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
         transition={spring}
         className="w-full max-w-[380px]"
       >
-        <GlassCard tint={0.7} className="rounded-[28px] p-7">
+        <div className="card rounded-[28px] p-7">
         <div className="mb-5 flex items-center gap-3">
           <img src="./icon.svg" alt="" className="h-11 w-11 rounded-[11px] shadow-[0_4px_12px_rgba(10,132,255,.25)]" />
           <div>
@@ -99,7 +98,7 @@ function LoginCard({ mode, onDone, retry }: { mode: "setup" | "login" | "down"; 
             </Button>
           </div>
         )}
-        </GlassCard>
+        </div>
       </motion.form>
     </div>
   );

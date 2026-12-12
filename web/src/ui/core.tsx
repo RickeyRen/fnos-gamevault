@@ -1,8 +1,9 @@
-import { animate, motion, useMotionValue, useTransform } from "motion/react";
+import { motion, type HTMLMotionProps } from "motion/react";
+import NumberFlow from "@number-flow/react";
 import { humanError } from "../lib/errors";
-import { useEffect, useState, type ButtonHTMLAttributes, type ChangeEvent, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { cn } from "../lib/format";
-import { GlassButton, GlassCard, GlassTabs } from "../components/liquid-glass";
+import { GlassButton, GlassTabs } from "../components/liquid-glass";
 import { GlassInput } from "../components/liquid-glass/glass-input";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
 
@@ -19,27 +20,18 @@ export const rise = {
   show: { opacity: 1, y: 0, scale: 1, transition: softSpring },
 };
 
-/* ---------- 玻璃卡片：Liquid Glass 的 GlassCard（WebGL 折射玻璃） ---------- */
-// GlassCard 不转发 ref，也不能套 motion：入场动画交给库自己的玻璃，悬停上浮用 CSS
-type CardProps = Omit<HTMLAttributes<HTMLDivElement>, "onAnimationStart" | "onDrag" | "onDragStart" | "onDragEnd"> & {
-  strong?: boolean;
-  hover?: boolean;
-  pad?: boolean;
-  // 旧代码里给 motion 的属性，忽略
-  initial?: unknown;
-  animate?: unknown;
-  transition?: unknown;
-  variants?: unknown;
-};
-export function Card({ className, strong, hover, pad = true, children, initial: _i, animate: _a, transition: _t, variants: _v, ...rest }: CardProps) {
+/* ---------- 卡片：实心面板 ----------
+   玻璃只留给浮在内容上面的那一层（标签栏、按钮、切换、菜单、弹窗）。
+   内容卡片做成实心，滚动时卡片从玻璃底下经过，玻璃的折射才看得出来。 */
+type CardProps = HTMLMotionProps<"div"> & { strong?: boolean; hover?: boolean; pad?: boolean };
+export function Card({ className, strong: _s, hover, pad = true, children, ...rest }: CardProps) {
   return (
-    <GlassCard
-      tint={strong ? 0.8 : 0.6}
-      className={cn("rounded-[26px]", pad && "p-5", hover && "transition-transform duration-300 hover:-translate-y-[3px]", className)}
+    <motion.div
+      className={cn("card rounded-[22px]", pad && "p-5", hover && "transition-transform duration-300 hover:-translate-y-[2px]", className)}
       {...rest}
     >
       {children}
-    </GlassCard>
+    </motion.div>
   );
 }
 
@@ -61,15 +53,17 @@ export const Caption = ({ children, className, style }: { children: ReactNode; c
   </div>
 );
 
-/* ---------- 数字滚动 ---------- */
+/* ---------- 数字滚动：NumberFlow，数字变化时逐位滚动 ---------- */
 export function AnimatedNumber({ value, decimals = 0, className }: { value: number; decimals?: number; className?: string }) {
-  const mv = useMotionValue(value);
-  const text = useTransform(mv, (v) => v.toLocaleString("zh-CN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
-  useEffect(() => {
-    const c = animate(mv, value, { type: "spring", stiffness: 90, damping: 20 });
-    return () => c.stop();
-  }, [value, mv]);
-  return <motion.span className={cn("tnum", className)}>{text}</motion.span>;
+  return (
+    <NumberFlow
+      className={cn("tnum", className)}
+      value={Number.isFinite(value) ? value : 0}
+      locales="zh-CN"
+      format={{ minimumFractionDigits: decimals, maximumFractionDigits: decimals }}
+      willChange
+    />
+  );
 }
 
 /** 大号指标：数值 + 单位 */

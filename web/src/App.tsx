@@ -1,7 +1,7 @@
 import { Switch } from "./components/liquid-glass/controls/Switch";
-import { GlassLens } from "./components/liquid-glass";
+import { GlassCard, GlassLens } from "./components/liquid-glass";
 import { AnimatePresence, motion } from "motion/react";
-import { Menu, Moon, Sun, X } from "lucide-react";
+import { Moon, Sun, X } from "lucide-react";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   DashboardSpeed01Icon,
@@ -10,6 +10,7 @@ import {
   GameController03Icon,
   GitMergeIcon,
   HardDriveIcon,
+  MoreHorizontalCircle01Icon,
   PlugSocketIcon,
   Settings02Icon,
   SparklesIcon,
@@ -97,6 +98,17 @@ export default function App() {
     go(p);
   };
 
+  // 手机底部标签栏：四个日常页面 + 「更多」
+  const MAIN: PageKey[] = ["overview", "volumes", "base", "library"];
+  const tabValue: PageKey | "more" = drawer || !MAIN.includes(page) ? "more" : page;
+  const TABS: { key: PageKey | "more"; label: string; icon: IconSvgElement; dot?: string }[] = [
+    ...MAIN.map((k) => {
+      const n = NAV.find((x) => x.key === k)!;
+      return { key: k, label: n.label, icon: n.icon, dot: k === "overview" && crit > 0 ? "bg-red" : undefined };
+    }),
+    { key: "more", label: "更多", icon: MoreHorizontalCircle01Icon, dot: setup && !setup.complete ? "bg-orange" : !connected ? "bg-orange" : undefined },
+  ];
+
   const sidebar = (
     <nav className="scroll flex h-full flex-col gap-1 overflow-y-auto p-3 [@media(max-height:680px)]:gap-0.5">
       <div className="mb-4 flex items-center gap-2.5 px-2 pt-1 [@media(max-height:680px)]:mb-2">
@@ -165,42 +177,60 @@ export default function App() {
 
   return (
     <div className="min-h-dvh overflow-x-clip">
-      {/* 彩色背景固定在屏幕上：滚动时玻璃底下的颜色在变，折射和模糊才看得出来 */}
+      {/* 单色背景 + 一团淡蓝光 + 细颗粒 */}
       <div aria-hidden className="wash pointer-events-none fixed inset-0 -z-10" />
       {/* 桌面：悬浮玻璃侧栏 */}
       {/* 库的规则：侧栏、顶栏这类布局面板用普通磨砂面板，玻璃留给按钮、切换、卡片这些控件 */}
       <aside className="fixed top-3 bottom-3 left-3 z-30 hidden w-[224px] rounded-[26px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)] lg:block">{sidebar}</aside>
 
-      {/* 手机：顶栏 + 抽屉 */}
-      <header className="sticky top-2 z-30 mx-3 mt-2 flex h-14 items-center gap-3 px-3 lg:hidden rounded-[22px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)]">
-        <button onClick={() => setDrawer(true)} className="grid h-9 w-9 place-items-center rounded-full bg-fill" aria-label="打开菜单">
-          <Menu size={18} />
-        </button>
-        <div className="text-[16px] font-bold">{cur.label}</div>
-        <div className="ml-auto">
-          <LiveDot on={connected} color={connected ? "var(--green)" : "var(--orange)"} />
-        </div>
-      </header>
+      {/* 手机：底部玻璃标签栏。页面内容从它底下滚过去，玻璃的折射和模糊才看得出来 */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(10px,env(safe-area-inset-bottom))] lg:hidden">
+        <GlassCard tint={0.5} className="pointer-events-auto mx-auto max-w-[480px] rounded-[30px] p-1.5">
+          <div role="tablist" aria-label="页面" className="relative isolate grid grid-cols-5">
+            <GlassLens value={tabValue} orientation="horizontal" />
+            {TABS.map((t) => {
+              const on = t.key === tabValue;
+              return (
+                <button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => (t.key === "more" ? setDrawer(true) : navigate(t.key))}
+                  className={cn("relative flex h-[54px] flex-col items-center justify-center gap-[3px] rounded-[24px] text-[10.5px] font-medium transition-colors", on ? "text-accent" : "text-label-2")}
+                >
+                  {on && <span data-glass-highlight className="absolute inset-0 rounded-[24px] bg-white/80 dark:bg-white/14 [[data-glass-moving]_&]:opacity-0" />}
+                  <HugeiconsIcon icon={t.icon} size={22} strokeWidth={1.7} className="relative" />
+                  <span className="relative">{t.label}</span>
+                  {t.dot && <span className={cn("absolute top-2 right-[calc(50%-18px)] h-2 w-2 rounded-full", t.dot)} />}
+                </button>
+              );
+            })}
+          </div>
+        </GlassCard>
+      </div>
+      {/* 「更多」：从底部弹出的面板，放其余页面、连接状态、专业模式和外观 */}
       <AnimatePresence>
         {drawer && (
           <>
             <motion.div className="fixed inset-0 z-40 bg-black/30 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDrawer(false)} />
-            <motion.aside
-              className="fixed top-2 bottom-2 left-2 z-50 w-[248px] lg:hidden"
-              initial={{ x: -280 }}
-              animate={{ x: 0, transition: spring }}
-              exit={{ x: -280, transition: { duration: 0.2 } }}
+            <motion.div
+              role="dialog"
+              aria-label="更多"
+              className="fixed inset-x-2 bottom-[max(8px,env(safe-area-inset-bottom))] z-50 lg:hidden"
+              initial={{ y: "110%" }}
+              animate={{ y: 0, transition: spring }}
+              exit={{ y: "110%", transition: { duration: 0.2 } }}
             >
-              <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭菜单">
+              <button onClick={() => setDrawer(false)} className="absolute top-4 right-4 z-10 grid h-8 w-8 place-items-center rounded-full bg-fill" aria-label="关闭">
                 <X size={16} />
               </button>
-              <div className="h-full rounded-[26px] border border-white/60 bg-white/50 shadow-[0_8px_32px_rgba(30,40,80,.10),inset_0_1px_0_rgba(255,255,255,.8)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-[rgba(28,28,32,.55)] dark:shadow-[0_8px_32px_rgba(0,0,0,.4),inset_0_1px_0_rgba(255,255,255,.08)]">{sidebar}</div>
-            </motion.aside>
+              <div className="card mx-auto flex max-h-[82dvh] max-w-[480px] flex-col overflow-hidden rounded-[28px] [&>nav]:h-auto [&>nav]:min-h-0">{sidebar}</div>
+            </motion.div>
           </>
         )}
       </AnimatePresence>
 
-      <main className="@container mx-auto max-w-[1400px] px-4 pt-4 pb-10 lg:pl-[252px] lg:pr-6 lg:pt-6">
+      <main className="@container mx-auto max-w-[1400px] px-4 pt-[max(16px,env(safe-area-inset-top))] pb-[calc(96px+env(safe-area-inset-bottom))] lg:pl-[252px] lg:pr-6 lg:pt-6 lg:pb-10">
         <AnimatePresence mode="wait">
           <motion.div
             key={page}
