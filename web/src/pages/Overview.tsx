@@ -1,7 +1,7 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { SparklesIcon } from "@hugeicons/core-free-icons";
 import { motion } from "motion/react";
-import { AlertOctagon, AlertTriangle, ChevronRight, Info, Sparkles, UserPlus, Users, Wrench } from "lucide-react";
+import { AlertOctagon, AlertTriangle, ChevronRight, Gamepad2, Info, Sparkles, UserPlus, Users, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -9,6 +9,8 @@ import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../
 import { computeAlerts, computePlayers, gameIo, playerColor, storageSegments, type Level } from "../lib/derive";
 import { setupState } from "../lib/setup";
 import { bytesParts, fmtBytes, fmtRate, rateParts, cn } from "../lib/format";
+import { fmtWhen, recentPlay } from "../lib/games";
+import type { Game } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton, Stat, rise } from "../ui/core";
 import { ActivityRings, AreaChart, MiniBars, StackBar } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
@@ -244,6 +246,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
                     <MiniBars values={spark} color={color} height={44} bars={24} />
                   </div>
                 </div>
+                <RecentPlay games={o.library?.games} owner={p.name} />
                 <div className="mt-3 flex items-center gap-2.5 border-t border-sep pt-3 text-[12px] text-label-2" title={`自己新装的游戏占 ${fmtBytes(usedB)}，上限 ${fmtBytes(sizeB)}`}>
                   <div className="min-w-0 flex-1"><Bar pct={sizeB ? (usedB / sizeB) * 100 : 0} h={4} color={color} /></div>
                   <span className="shrink-0 tnum">{fmtBytes(usedB)}</span>
@@ -394,6 +397,20 @@ function OverviewSkeleton() {
           <Skeleton key={i} className="h-[104px] rounded-[26px]" />
         ))}
       </div>
+    </div>
+  );
+}
+
+/** 玩家卡片里的一行：最近玩了什么（Steam 记在游戏盘里的最后游玩时间） */
+function RecentPlay({ games, owner }: { games: Game[] | undefined; owner: string }) {
+  const rp = recentPlay(games, owner);
+  if (!rp) return null;
+  return (
+    <div className="mt-2.5 flex min-w-0 items-center gap-2 text-[12px] text-label-2">
+      <Gamepad2 size={14} className="shrink-0" />
+      <span className="truncate">
+        {fmtWhen(rp.ts)}玩了 <span className="font-semibold text-label">{rp.game.name}</span>
+      </span>
     </div>
   );
 }

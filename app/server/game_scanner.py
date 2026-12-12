@@ -119,6 +119,7 @@ def _parse_acf(text: str) -> Dict[str, Any]:
     size_on_disk = int(_get("SizeOnDisk") or 0)
     buildid = _get("buildid")
     last_updated = int(_get("LastUpdated") or 0)
+    last_played = int(_get("LastPlayed") or 0)
     return {
         "appid": appid,
         "name": name or installdir,
@@ -126,6 +127,7 @@ def _parse_acf(text: str) -> Dict[str, Any]:
         "size_bytes": size_on_disk,
         "buildid": buildid,
         "last_updated": last_updated,
+        "last_played": last_played,
     }
 
 
@@ -268,6 +270,7 @@ def scan_volume_games(volume: Dict[str, Any]) -> Dict[str, Any]:
                     "size_bytes": parsed["size_bytes"],
                     "buildid": parsed["buildid"],
                     "last_updated": parsed["last_updated"],
+                    "last_played": parsed["last_played"],
                     "size_estimated": False,
                 })
 
@@ -385,6 +388,7 @@ def scan_all_volumes(volumes: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "size_bytes": g["size_bytes"],
                 "buildid": g["buildid"],
                 "last_updated": g["last_updated"],
+                "last_played": g.get("last_played", 0),
                 "install_path": g["install_path"],
             })
 

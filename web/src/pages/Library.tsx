@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Gamepad2, RefreshCw, Search } from "lucide-react";
+import { ArrowDownToLine, ChevronDown, Gamepad2, LayoutGrid, List, Moon, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -11,6 +11,8 @@ import type { Game } from "../lib/types";
 import { Badge, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Input, type Tone } from "../ui/core";
 import { BarsChart, DonutChart } from "../ui/charts";
 import { BytesStat } from "./Overview";
+import { Modal } from "../ui/overlay";
+import { fmtWhen, isIdle, lastTouched } from "../lib/games";
 
 // 键必须和后端 game_scanner 的 status 一致
 // label 给专业模式；plain / tip 给普通模式（小白看得懂的说法 + 鼠标悬停解释）
@@ -36,7 +38,8 @@ function whoPlays(g: Game): string {
   return names.join("、");
 }
 
-type Filter = "all" | keyof typeof STATUS;
+type Filter = "all" | "updates" | "idle" | keyof typeof STATUS;
+type View = "wall" | "list";
 type Sort = "size" | "name" | "updated";
 
 export default function LibraryPage(_: { go: (p: PageKey) => void }) {
@@ -46,15 +49,21 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("size");
   const [open, setOpen] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Game | null>(null);
+  const [view, setViewState] = useState<View>(() => (localStorage.getItem("gv-lib-view") as View) || "wall");
+  const setView = (v: View) => {
+    setViewState(v);
+    localStorage.setItem("gv-lib-view", v);
+  };
   const lib = o?.library;
   const [pro] = useProMode();
 
   const games = useMemo(() => {
     if (!lib) return [];
     const kw = q.trim().toLowerCase();
-    const g = lib.games.filter((x) => (filter === "all" || x.status === filter) && (!kw || x.name.toLowerCase().includes(kw) || x.appid.includes(kw) || x.owners.some((w) => w.toLowerCase().includes(kw))));
-    const upd = (x: Game) => Math.max(0, ...x.instances.map((i) => i.last_updated || 0));
-    return g.sort((a, b) => (sort === "size" ? b.size_bytes - a.size_bytes : sort === "name" ? a.name.localeCompare(b.name) : upd(b) - upd(a)));
+    const pass = (x: Game) => filter === "all" || (filter === "updates" ? !!x.update_available : filter === "idle" ? isIdle(x) : x.status === filter);
+    const g = lib.games.filter((x) => pass(x) && (!kw || x.name.toLowerCase().includes(kw) || x.appid.includes(kw) || x.owners.some((w) => w.toLowerCase().includes(kw))));
+    return g.sort((a, b) => (sort === "size" ? b.size_bytes - a.size_bytes : sort === "name" ? a.name.localeCompare(b.name) : lastTouched(b) - lastTouched(a)));
   }, [lib, q, filter, sort]);
 
   if (!o) return <Skeleton className="h-[60vh] rounded-[26px]" />;
@@ -62,6 +71,9 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
   const s = lib?.summary;
   const top = lib ? lib.games.filter((g) => g.size_bytes > 0).sort((a, b) => b.size_bytes - a.size_bytes).slice(0, 10) : [];
   const reclaim = s ? s.reclaimable_duplicate_bytes + s.temp_leftover_bytes : 0;
+  const updates = lib ? lib.games.filter((g) => g.update_available) : [];
+  const idle = lib ? lib.games.filter((g) => isIdle(g)) : [];
+  const idleBytes = idle.reduce((n, g) => n + g.size_bytes, 0);
   const counts = lib
     ? Object.entries(STATUS).map(([k, v]) => ({ key: k, name: pro ? v.label : v.plain, value: lib.games.filter((g) => g.status === k).length, color: v.color })).filter((x) => x.value > 0)
     : [];
@@ -140,6 +152,31 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
             </Card>
           </div>}
 
+          {(updates.length > 0 || idle.length > 0) && (
+            <div className="grid gap-3.5 @plg:grid-cols-2">
+              {updates.length > 0 && (
+                <Insight
+                  icon={<ArrowDownToLine size={18} />}
+                  tone="orange"
+                  title={`Steam 上有 ${updates.length} 款游戏更新了`}
+                  sub="谁先玩谁先下载；今晚合并后全家都是新版本"
+                  games={updates}
+                  onClick={() => setFilter("updates")}
+                />
+              )}
+              {idle.length > 0 && (
+                <Insight
+                  icon={<Moon size={18} />}
+                  tone="indigo"
+                  title={`${idle.length} 款半年没人玩 · ${fmtBytes(idleBytes)}`}
+                  sub="不玩了可以在 Steam 里卸载，省出空间"
+                  games={idle}
+                  onClick={() => setFilter("idle")}
+                />
+              )}
+            </div>
+          )}
+
           <Card pad={false} className="overflow-hidden">
             <div className="flex flex-wrap items-center gap-2.5 px-5 pt-5 pb-3">
               <div className="min-w-[200px] flex-1">
@@ -150,7 +187,12 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                 size="sm"
                 value={filter}
                 onChange={setFilter}
-                options={[{ value: "all" as Filter, label: "全部" }, ...counts.map((c) => ({ value: c.key as Filter, label: c.name }))]}
+                options={[
+                  { value: "all" as Filter, label: "全部" },
+                  ...(updates.length ? [{ value: "updates" as Filter, label: `有更新 ${updates.length}` }] : []),
+                  ...(idle.length ? [{ value: "idle" as Filter, label: "很久没玩" }] : []),
+                  ...(pro || counts.length > 1 ? counts.map((c) => ({ value: c.key as Filter, label: c.name })) : []),
+                ]}
               />
               <Segmented<Sort>
                 id="lib-sort"
@@ -160,12 +202,29 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                 options={[
                   { value: "size", label: "按大小" },
                   { value: "name", label: "按名称" },
-                  { value: "updated", label: "按更新" },
+                  { value: "updated", label: "最近玩" },
+                ]}
+              />
+              <Segmented<View>
+                id="lib-view"
+                size="sm"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: "wall", label: <LayoutGrid size={15} aria-label="封面墙" /> },
+                  { value: "list", label: <List size={15} aria-label="列表" /> },
                 ]}
               />
             </div>
             {games.length === 0 && <Empty title="没有匹配的游戏" />}
-            <div className="flex flex-col">
+            {view === "wall" && (
+              <div className="grid grid-cols-2 gap-3 px-5 pt-1 pb-5 @pmd:grid-cols-3 @pxl:grid-cols-4">
+                {games.slice(0, 300).map((g, i) => (
+                  <GameTile key={g.key} g={g} i={i} onOpen={() => setDetail(g)} />
+                ))}
+              </div>
+            )}
+            {view === "list" && <div className="flex flex-col">
               {games.slice(0, 300).map((g, i) => {
                 const st = STATUS[g.status] ?? { label: g.status_label, plain: g.status_label, tip: "", tone: "gray" as Tone };
                 const isOpen = open === g.key;
@@ -178,27 +237,12 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                       className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-3 text-left hover:bg-fill @pmd:grid-cols-[minmax(0,1fr)_120px_140px_100px_20px]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        {/* 没有封面时显示一个手柄图标，不放首字（「007」会变成一个孤零零的「0」） */}
-                        <div className="relative grid h-[34px] w-[90px] shrink-0 place-items-center overflow-hidden rounded-[8px] bg-fill text-label-3">
-                          <Gamepad2 size={17} strokeWidth={1.6} />
-                          {g.appid && (
-                            <img
-                              src={g.cover || `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`}
-                              alt=""
-                              loading="lazy"
-                              crossOrigin="anonymous"
-                              className="absolute inset-0 h-full w-full object-cover"
-                              onLoad={(e) => isBlankCover(e.target as HTMLImageElement) && ((e.target as HTMLImageElement).style.display = "none")}
-                              onError={(e) => {
-                                // 没有图就露出下面的手柄图标
-                                const img = e.target as HTMLImageElement;
-                                img.style.display = "none";
-                              }}
-                            />
-                          )}
-                        </div>
+                        <Cover g={g} className="h-[34px] w-[90px] rounded-[8px]" />
                         <div className="min-w-0">
-                          <div className="truncate text-[14px] font-semibold">{g.name}</div>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-[14px] font-semibold">{g.name}</span>
+                            {g.update_available && <ArrowDownToLine size={13} className="shrink-0 text-orange" aria-label="Steam 上有更新" />}
+                          </div>
                           {pro && g.appid && <div className="hidden text-[11.5px] text-label-2 @pmd:block">AppID {g.appid}</div>}
                           {/* 手机宽度：状态和「谁能玩」并成一行小字，省掉两行 */}
                           <div className={cn("truncate text-[11.5px] @pmd:hidden", st.tone === "orange" ? "text-orange-ink" : st.tone === "red" ? "text-red-ink" : "text-label-2")}>
@@ -242,11 +286,123 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </Card>
         </>
       )}
+      <GameDetail g={detail} pro={pro} onClose={() => setDetail(null)} />
     </Page>
+  );
+}
+
+/** 游戏封面：后端查到的真实地址优先；没有封面时露出手柄图标（不放首字：「007」会变成孤零零的「0」） */
+function Cover({ g, className }: { g: Game; className?: string }) {
+  return (
+    <div className={cn("relative grid shrink-0 place-items-center overflow-hidden bg-fill text-label-3", className)}>
+      <Gamepad2 size={17} strokeWidth={1.6} />
+      {g.appid && (
+        <img
+          src={g.cover || `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`}
+          alt=""
+          loading="lazy"
+          crossOrigin="anonymous"
+          className="absolute inset-0 h-full w-full object-cover"
+          onLoad={(e) => isBlankCover(e.target as HTMLImageElement) && ((e.target as HTMLImageElement).style.display = "none")}
+          onError={(e) => ((e.target as HTMLImageElement).style.display = "none")}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 封面墙的一格：封面 + 名字 + 类型；右上角标「有更新」，底部写最近谁玩过 */
+function GameTile({ g, i, onOpen }: { g: Game; i: number; onOpen: () => void }) {
+  return (
+    <motion.button
+      type="button"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 24) * 0.015 } }}
+      whileTap={{ scale: 0.98 }}
+      onClick={onOpen}
+      className="group grid min-w-0 content-start gap-2 text-left"
+    >
+      <div className="relative">
+        <Cover g={g} className="aspect-[460/215] w-full rounded-[12px] shadow-[0_1px_3px_rgba(0,0,0,.12)] transition group-hover:shadow-[0_6px_18px_rgba(0,0,0,.18)]" />
+        {g.update_available && (
+          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
+            <ArrowDownToLine size={11} /> 有更新
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 px-0.5">
+        <div className="truncate text-[13px] font-semibold">{g.name}</div>
+        <div className="truncate text-[11.5px] text-label-2">
+          {[g.genres?.slice(0, 2).join(" · "), fmtBytes(g.size_bytes)].filter(Boolean).join(" · ")}
+        </div>
+        {g.last_played && g.last_player ? (
+          <div className="truncate text-[11.5px] text-label-3">
+            {g.last_player} · {fmtWhen(g.last_played)}
+          </div>
+        ) : null}
+      </div>
+    </motion.button>
+  );
+}
+
+/** 一条提醒卡：图标 + 一句话 + 几张封面，点了只看这些游戏 */
+function Insight({ icon, tone, title, sub, games, onClick }: { icon: React.ReactNode; tone: "orange" | "indigo"; title: string; sub: string; games: Game[]; onClick: () => void }) {
+  return (
+    <Card hover className="cursor-pointer" >
+      <button type="button" onClick={onClick} className="flex w-full items-center gap-3.5 text-left">
+        <span className={tone === "orange" ? "text-orange" : "text-indigo"}>{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-semibold">{title}</span>
+          <span className="block text-[12px] text-label-2">{sub}</span>
+        </span>
+        <span className="hidden shrink-0 -space-x-6 @psm:flex">
+          {games.slice(0, 3).map((g) => (
+            <Cover key={g.key} g={g} className="h-[34px] w-[72px] rounded-[7px] ring-2 ring-[var(--card)]" />
+          ))}
+        </span>
+      </button>
+    </Card>
+  );
+}
+
+/** 点开一款游戏：大横幅、简介、每块盘上的版本和最后游玩 */
+function GameDetail({ g, pro, onClose }: { g: Game | null; pro: boolean; onClose: () => void }) {
+  return (
+    <Modal open={!!g} onOpenChange={(v) => !v && onClose()} title={g?.name ?? ""} width={560}>
+      {g && (
+        <div className="grid gap-3.5 text-[13px] leading-relaxed">
+          <Cover g={g} className="aspect-[460/215] w-full rounded-[14px]" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {g.genres?.map((x) => <Badge key={x} t="gray">{x}</Badge>)}
+            <span className="text-[12px] text-label-2">{fmtBytes(g.size_bytes)}</span>
+          </div>
+          {g.blurb && <p className="text-label-2">{g.blurb}</p>}
+          {g.update_available && (
+            <div className="flex items-start gap-2.5 rounded-[14px] bg-[color-mix(in_srgb,var(--orange)_12%,transparent)] px-3.5 py-2.5">
+              <ArrowDownToLine size={15} className="mt-[3px] shrink-0 text-orange" />
+              <span>
+                <b>Steam 上有新版本</b>
+                {g.steam_updated ? <span className="text-label-2">（{fmtWhen(g.steam_updated)}发布）</span> : null}
+                <span className="block text-[12px] text-label-2">谁先玩谁的电脑先下载；今晚合并后，全家都是新版本，不用再各自下载</span>
+              </span>
+            </div>
+          )}
+          <div className="grid gap-1.5">
+            {g.instances.map((ins) => (
+              <div key={ins.volume_id + ins.install_path} className="flex items-center gap-3 rounded-[12px] bg-fill px-3.5 py-2 text-[12.5px]">
+                <span className="min-w-0 flex-1 truncate font-semibold">{ins.role === "base" ? "母盘" : ins.owner || "—"}</span>
+                {pro && <span className="text-label-2">build {ins.buildid || "—"}</span>}
+                <span className="text-label-2">{ins.last_played ? `${fmtWhen(ins.last_played)}玩过` : "没玩过"}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 

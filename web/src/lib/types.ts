@@ -228,6 +228,8 @@ export interface GameInstance {
   size_bytes: number;
   buildid: string;
   last_updated: number;
+  /** Steam 记录的最后游玩时间（秒），0 = 在这块盘上没玩过 */
+  last_played?: number;
   install_path: string;
 }
 
@@ -248,6 +250,16 @@ export interface Game {
   reclaimable_bytes: number;
   owners: string[];
   instances: GameInstance[];
+  /** 以下来自 Steam 公开接口（后端 steam_art），查不到时没有 */
+  genres?: string[];
+  blurb?: string;
+  latest_build?: string;
+  steam_updated?: number;
+  /** 母盘上的版本比 Steam 上的旧 */
+  update_available?: boolean;
+  /** 所有盘里最近一次游玩的时间和是谁 */
+  last_played?: number;
+  last_player?: string | null;
 }
 
 export interface LibraryVolume {

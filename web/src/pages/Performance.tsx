@@ -3,13 +3,14 @@ import { Cpu, Gauge, MemoryStick, Play, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { friendlyName } from "../lib/derive";
+import { computePlayers, friendlyName } from "../lib/derive";
+import { recentPlay } from "../lib/games";
 import { api } from "../lib/api";
 import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { useAction } from "../lib/useAction";
 import { cn, fmtBytes, fmtRate, fmtTime } from "../lib/format";
 import type { BenchItem } from "../lib/types";
-import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, LiveDot, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 
@@ -32,7 +33,15 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const gameBlocks = o.storage.volumes.map((v) => v.block_name).filter(Boolean);
   const defaults = [...new Set([...gameBlocks, ...live.bcaches.map((b) => b.name), ...o.storage.lvm_bcache.md_arrays.map((m) => m.name)])].filter((b) => live.blocks[b]);
   const devs = devSel ?? defaults;
-  const volName = (b: string) => o.storage.volumes.find((v) => v.block_name === b)?.name ?? b;
+  // 设备名换成人话：玩家盘显示「Chen」，母盘显示「母盘」
+  const volName = (b: string) => {
+    const v = o.storage.volumes.find((x) => x.block_name === b);
+    if (!v) return b;
+    if (pro) return v.name;
+    return v.role === "base" ? "母盘" : v.owner || v.display_name || v.name;
+  };
+  // 正在读写的玩家盘：谁、多快、最近玩的是哪款
+  const busyPlayers = computePlayers(o, live).filter((p) => p.rateMbs >= 1);
   const allDevs = Object.keys(live.blocks).sort();
   const devColors = ["#0a84ff", "#bf5af2", "#ff9f0a", "#30d158", "#ff375f", "#64d2ff", "#5e5ce6", "#ffd60a"];
 
@@ -120,6 +129,24 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
           >
             磁盘吞吐
           </CardTitle>
+          {busyPlayers.length > 0 && (
+            <div className="mb-3 grid gap-2">
+              {busyPlayers.map((p) => {
+                const rp = recentPlay(o.library?.games, p.name);
+                const fresh = rp && Date.now() / 1000 - rp.ts < 6 * 3600;
+                return (
+                  <div key={p.name} className="flex items-center gap-2.5 rounded-[12px] bg-fill px-3 py-2 text-[12.5px]">
+                    <LiveDot />
+                    <span className="min-w-0 flex-1 truncate">
+                      <b>{p.name}</b>
+                      <span className="text-label-2"> 正在读盘{fresh ? ` · 可能在玩 ${rp!.game.name}` : ""}</span>
+                    </span>
+                    <span className="shrink-0 font-semibold tnum">{fmtRate(p.rateMbs)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap gap-1.5">
             {devs.map((d, i) => (
               <button key={d} onClick={() => setDevSel(devs.filter((x) => x !== d))} className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold" style={{ background: `color-mix(in srgb, ${devColors[i % devColors.length]} 18%, transparent)`, color: devColors[i % devColors.length] }} title="点击移除">
