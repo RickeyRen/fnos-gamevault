@@ -38,8 +38,8 @@ export function Card({ className, strong: _s, hover, pad = true, children, ...re
 
 export function CardTitle({ children, right, sub }: { children: ReactNode; right?: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-start justify-between gap-3">
-      <div className="min-w-0">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-[10rem] flex-1">
         <div className="text-[15px] font-semibold tracking-[-0.01em]">{children}</div>
         {sub && <div className="mt-0.5 text-[12px] text-label-2">{sub}</div>}
       </div>

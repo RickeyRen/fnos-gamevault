@@ -46,12 +46,12 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { key: "setup", label: "开始使用", icon: SparklesIcon, page: SetupPage },
+  { key: "performance", label: "性能", icon: DashboardSpeed01Icon, page: PerformancePage },
   { key: "overview", label: "总览", icon: DashboardSquare02Icon, page: OverviewPage },
   { key: "volumes", label: "游戏盘", icon: HardDriveIcon, page: VolumesPage },
   { key: "base", label: "合并", icon: GitMergeIcon, page: BasePage },
   { key: "library", label: "游戏库", icon: GameController03Icon, page: LibraryPage },
   { key: "connect", label: "连接", icon: PlugSocketIcon, page: ConnectPage },
-  { pro: true, key: "performance", label: "性能", icon: DashboardSpeed01Icon, page: PerformancePage },
   { pro: true, key: "disks", label: "硬盘", icon: DatabaseIcon, page: DisksPage },
   { pro: true, key: "logs", label: "日志", icon: Task01Icon, page: LogsPage },
   { key: "system", label: "系统", icon: Settings02Icon, page: SystemPage },
@@ -60,7 +60,7 @@ const NAV: NavItem[] = [
 function useHashRoute(): [PageKey, (p: PageKey) => void] {
   const read = () => {
     const h = location.hash.replace(/^#\/?/, "") as PageKey;
-    return NAV.some((n) => n.key === h) ? h : "overview";
+    return NAV.some((n) => n.key === h) ? h : "performance";
   };
   const [page, setPage] = useState<PageKey>(read);
   useEffect(() => {
@@ -99,7 +99,7 @@ export default function App() {
   };
 
   // 手机底部标签栏：四个日常页面 + 「更多」
-  const MAIN: PageKey[] = ["overview", "volumes", "base", "library"];
+  const MAIN: PageKey[] = ["performance", "overview", "base", "library"];
   const tabValue: PageKey | "more" = drawer || !MAIN.includes(page) ? "more" : page;
   const TABS: { key: PageKey | "more"; label: string; icon: IconSvgElement; dot?: string }[] = [
     ...MAIN.map((k) => {

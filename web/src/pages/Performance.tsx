@@ -5,9 +5,9 @@ import type { PageKey } from "../App";
 import { PageHeader } from "../App";
 import { friendlyName } from "../lib/derive";
 import { api } from "../lib/api";
-import { useData, useRangeHistory, timeLabel, type Range } from "../lib/store";
+import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { useAction } from "../lib/useAction";
-import { fmtBytes, fmtRate, fmtTime } from "../lib/format";
+import { cn, fmtBytes, fmtRate, fmtTime } from "../lib/format";
 import type { BenchItem } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
@@ -15,6 +15,7 @@ import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 
 export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const { overview: o, live } = useData();
+  const [pro] = useProMode();
   const [range, setRange] = useState<Range>("live");
   const hist = useRangeHistory(range);
   const [devSel, setDevSel] = useState<string[] | null>(null);
@@ -39,7 +40,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
     <Page>
       <PageHeader
         title="性能"
-        sub="CPU、内存、网络、缓存和每块盘的实时读写"
+        sub={pro ? "CPU、内存、网络、缓存和每块盘的实时读写" : undefined}
         right={
           <Segmented<Range>
             id="perf-range"
@@ -54,15 +55,15 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3.5 @plg:grid-cols-4">
+      <div className={cn("grid grid-cols-2 gap-3.5", pro ? "@plg:grid-cols-4" : "@plg:grid-cols-3 [&>*:last-child]:col-span-2 @plg:[&>*:last-child]:col-span-1")}>
         <Gauge2 icon={<Cpu size={15} />} label="CPU" pct={live.cpu_pct} sub={`负载 ${sys.load_1m.toFixed(2)} / ${sys.load_5m.toFixed(2)}`} color="#0a84ff" />
         <Gauge2 icon={<MemoryStick size={15} />} label="内存" pct={sys.mem_used_pct} sub={`${fmtBytes(sys.mem_used_bytes)} / ${fmtBytes(sys.mem_total_bytes)}`} color="#bf5af2" />
-        <Gauge2 icon={<MemoryStick size={15} />} label="Swap" pct={sys.swap_used_pct} sub={`${fmtBytes(sys.swap_used_bytes)} / ${fmtBytes(sys.swap_total_bytes)}`} color={sys.swap_used_pct > 80 ? "#ff375f" : "#ff9f0a"} />
+        {pro && <Gauge2 icon={<MemoryStick size={15} />} label="Swap" pct={sys.swap_used_pct} sub={`${fmtBytes(sys.swap_used_bytes)} / ${fmtBytes(sys.swap_total_bytes)}`} color={sys.swap_used_pct > 80 ? "#ff375f" : "#ff9f0a"} />}
         <Gauge2
           icon={<Zap size={15} />}
-          label={bc ? "bcache 命中（1h）" : "ARC 命中"}
+          label={!pro ? "缓存命中" : bc ? "bcache 命中（1h）" : "ARC 命中"}
           pct={bc ? bc.hit_ratio_1h_pct : arc?.hit_ratio_pct ?? 0}
-          sub={bc ? `脏数据 ${bc.dirty_data_str} · ${bc.cache_mode}` : arc ? `ARC ${fmtBytes(arc.size_bytes)}` : ""}
+          sub={!pro ? "越高游戏加载越快" : bc ? `脏数据 ${bc.dirty_data_str} · ${bc.cache_mode}` : arc ? `ARC ${fmtBytes(arc.size_bytes)}` : ""}
           color="#30d158"
         />
       </div>
