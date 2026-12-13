@@ -136,6 +136,25 @@ if (-not $t.IsConnected) {
     Remove-Job $job -Force -ErrorAction SilentlyContinue
 }
 Say "已连接 $Iqn（开机自动连接）"
+# 以前连过、现在已经不存在的 GameVault 盘（比如 NAS 换了存储、盘改了名）：去掉它的开机自动连接，免得每次开机白等
+if ($IqnPrefix) {
+    foreach ($ot in @(Get-IscsiTarget -ErrorAction SilentlyContinue | Where-Object { $_.NodeAddress -like "${IqnPrefix}:*" -and $_.NodeAddress -ne $Iqn -and -not $_.IsConnected })) {
+        foreach ($x in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $ot.NodeAddress)) {
+            Unregister-IscsiSession -SessionIdentifier $x.SessionIdentifier -ErrorAction SilentlyContinue
+        }
+        # 开机自动连接登记在 iscsicli 的持久目标里，要按原样的发起端 / 端口 / 地址删
+        $cur = @{}
+        foreach ($ln in @(iscsicli ListPersistentTargets 2>$null) + @("Target Name : -")) {
+            if ($ln -match "^\s*Target Name\s*:\s*(\S+)") {
+                if ($cur.T -eq $ot.NodeAddress -and $cur.A) { $null = iscsicli RemovePersistentTarget $cur.I $cur.T $cur.P $cur.A $cur.S 2>&1 }
+                $cur = @{ T = $Matches[1]; P = "*" }
+            } elseif ($ln -match "^\s*Address and Socket\s*:\s*(\S+)\s+(\d+)") { $cur.A = $Matches[1]; $cur.S = $Matches[2] }
+            elseif ($ln -match "^\s*Initiator Name\s*:\s*(\S+)") { $cur.I = $Matches[1] }
+            elseif ($ln -match "^\s*Port Number\s*:\s*(\d+)") { $cur.P = $Matches[1] }
+        }
+        Say "清掉了以前那块已经不在的盘 $($ot.NodeAddress)"
+    }
+}
 
 $disk = $null
 for ($i = 0; $i -lt 30 -and -not $disk; $i++) {
@@ -240,9 +259,15 @@ function SameNet([string]$a, [string]$b, [int]$len) {
     $blk = [uint64][math]::Pow(2, 32 - $len)
     return [math]::Floor((Ip2N $a) / $blk) -eq [math]::Floor((Ip2N $b) / $blk)
 }
-function CanReach([string]$ip) {
+function CanReachPort([string]$ip, [int]$port) {
     $c = New-Object Net.Sockets.TcpClient
-    try { return ($c.ConnectAsync($ip, 3260).Wait(2000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+    try { return ($c.ConnectAsync($ip, $port).Wait(2000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+}
+# 第一次配对前这块盘还没导出，NAS 上的 3260 可能根本没人监听：这时用配对用的网页端口判断通不通
+function CanReach([string]$ip) {
+    if (CanReachPort $ip 3260) { return $true }
+    if ($PairUrl -and $PairUrl -match ':(\d+)/') { return (CanReachPort $ip ([int]$Matches[1])) }
+    return $false
 }
 $localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" })
 $best = $null
@@ -306,6 +331,7 @@ def build_cmd(player: str, iqn: str, portal: str, nas_ips, mcs: int = 8, chap_us
         f"$CleanFnos = ${'true' if clean_fnos else 'false'}",
         f"$PairUrl = {_ps_str(pair_url)}",
         f"$PairToken = {_ps_str(pair_token)}",
+        f"$IqnPrefix = {_ps_str(iqn_prefix)}",
         "$GvMcs = @'\n" + gv + "'@",
     ])
     return _wrap(head + "\n" + GRANT_FN + PS_BODY.replace("__PICK__", PICK_PORTAL))
