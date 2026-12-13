@@ -640,10 +640,11 @@ class IscsiManager:
         nic = (payload.get("nic") or "").strip()
         if nic and re.match(r"^[a-zA-Z0-9._-]+$", nic) and payload.get("tune_nic_ring"):
             try:
-                rx = max(64, min(65536, int(payload.get("ring_rx") or 4096)))
-                tx = max(64, min(65536, int(payload.get("ring_tx") or 4096)))
+                # 不调到网卡上限：100G 网卡 8192 格 × 63 队列会锁住约 5 GB 内存，2048 格速度一样
+                rx = max(64, min(4096, int(payload.get("ring_rx") or 2048)))
+                tx = max(64, min(4096, int(payload.get("ring_tx") or 2048)))
             except (TypeError, ValueError):
-                rx = tx = 4096
+                rx = tx = 2048
             rc, out, err = run_cmd(["ethtool", "-G", nic, "rx", str(rx), "tx", str(tx)], timeout=5)
             results.append({"item": f"NIC {nic} Ring ({rx}/{tx})", "ok": rc == 0, "msg": (err or out or "已生效").strip()})
 

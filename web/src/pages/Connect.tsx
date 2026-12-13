@@ -28,6 +28,9 @@ const LIO_REC: Record<string, string> = {
   InitialR2T: "No",
   ImmediateData: "Yes",
 };
+/** 网卡环形缓冲推荐 2048 格（网卡上限更小就用上限）：调到最大（如 100G 网卡的 8192 × 63 队列）会锁住约 5 GB 内存，速度却没有提升 */
+const RING_REC = 2048;
+const ringRec = (max?: string) => Math.min(Number(max) || RING_REC, RING_REC);
 const norm = (s: string) => (s || "").replace(/\s+/g, " ").trim();
 
 export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
@@ -51,7 +54,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
   const volOf = (block: string) => o.storage.volumes.find((v) => v.block_name === block);
 
   const ring = tuning?.nic_ring;
-  const ringOk = ring && ring.max_rx && ring.cur_rx === ring.max_rx && ring.cur_tx === ring.max_tx;
+  const ringOk = ring && ring.max_rx && Number(ring.cur_rx) === ringRec(ring.max_rx) && Number(ring.cur_tx) === ringRec(ring.max_tx);
   const sysOk = tuning ? Object.entries(RECOMMEND).every(([k, v]) => norm(tuning.sysctls?.[k]) === v) : false;
 
   const apply = async () => {
@@ -61,8 +64,8 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
       const r = await api.applyTuning({
         nic: tuning.primary_nic,
         tune_nic_ring: true,
-        ring_rx: Number(ring?.max_rx) || 4096,
-        ring_tx: Number(ring?.max_tx) || 4096,
+        ring_rx: ringRec(ring?.max_rx),
+        ring_tx: ringRec(ring?.max_tx),
         tune_tcp: true,
         tune_lio: true,
       });
@@ -275,8 +278,8 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
                 <Check ok={!!ringOk} /> 网卡 Ring Buffer <span className="font-normal text-label-2">（{tuning.primary_nic}）</span>
               </div>
               <div className="grid gap-1.5 rounded-[16px] bg-fill px-4 py-3 text-[12.5px]">
-                <Row k="RX 当前 / 最大" v={`${ring?.cur_rx || "—"} / ${ring?.max_rx || "—"}`} />
-                <Row k="TX 当前 / 最大" v={`${ring?.cur_tx || "—"} / ${ring?.max_tx || "—"}`} />
+                <Row k="RX 当前 / 推荐" v={`${ring?.cur_rx || "—"} / ${ring?.max_rx ? ringRec(ring.max_rx) : "—"}`} />
+                <Row k="TX 当前 / 推荐" v={`${ring?.cur_tx || "—"} / ${ring?.max_tx ? ringRec(ring.max_tx) : "—"}`} />
               </div>
               <div className="mt-4 mb-2 flex items-center gap-2 text-[13px] font-semibold">
                 <Check ok={sysOk} /> TCP 内核参数
