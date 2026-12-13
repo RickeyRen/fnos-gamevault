@@ -310,6 +310,16 @@ export interface Overview {
   library: Library | null;
   scan_running: boolean;
   benchmark_running: boolean;
+  net_cc?: NetCC;
+}
+
+/** 局域网 TCP 拥塞算法：BBR 会让游戏盘慢一半 */
+export interface NetCC {
+  global: string;
+  routes: { dst: string; dev: string; src: string; route_algo: string; algo: string }[];
+  slow: string[];
+  needs_fix: boolean;
+  enabled: boolean;
 }
 
 export interface Tuning {

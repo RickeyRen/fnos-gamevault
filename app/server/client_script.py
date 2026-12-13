@@ -131,7 +131,11 @@ if (-not $t.IsConnected) {
             exit 1
         }
     } else {
-        Receive-Job $job -ErrorAction Stop | Out-Null
+        try { Receive-Job $job -ErrorAction Stop | Out-Null }
+        catch {
+            # 0xefff003f「已经登录」：iSCSI 服务刚好自己连上了，不算失败
+            if (-not (Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object { $_.TargetNodeAddress -eq $Iqn -and $_.IsConnected })) { throw }
+        }
     }
     Remove-Job $job -Force -ErrorAction SilentlyContinue
 }

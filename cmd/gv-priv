@@ -559,6 +559,35 @@ def c_runuser(a):
     deny("runuser 只允许读飞牛存储空间备注")
 
 
+def c_ip(a):
+    """只允许给已有的局域网直连路由加 / 去掉 congctl cubic（BBR 会让游戏盘慢一半）。"""
+    r = a[1:]
+    if r[:2] != ["route", "change"] or len(r) < 11:
+        deny("ip 只允许改直连路由的拥塞算法")
+    dst, rest = r[2], r[3:]
+    if rest[:8:2] != ["dev", "proto", "scope", "src"] or rest[3] != "kernel" or rest[5] != "link":
+        deny("ip 参数不对")
+    dev, src, tail = rest[1], rest[7], rest[8:]
+    if not re.match(r"^[0-9.]+/[0-9]+$", dst) or not re.match(r"^[0-9.]+$", src) or not re.match(r"^[A-Za-z0-9._-]+$", dev):
+        deny("ip 参数不对")
+    if tail[:1] == ["metric"]:
+        if len(tail) < 2 or not tail[1].isdigit():
+            deny("ip 参数不对")
+        tail = tail[2:]
+    if tail not in ([], ["congctl", "cubic"]):
+        deny("ip 只允许 congctl cubic")
+    exe = shutil.which("ip", path=PATH)
+    p = subprocess.run([exe, "-j", "-4", "route", "show", "table", "main"], stdout=subprocess.PIPE, text=True,
+                       timeout=5, env=_env()) if exe else None
+    try:
+        rows = json.loads(p.stdout) if p and p.stdout.strip() else []
+    except ValueError:
+        rows = []
+    if not any(x.get("dst") == dst and x.get("dev") == dev and x.get("prefsrc") == src and x.get("protocol") == "kernel"
+               and x.get("scope") == "link" for x in rows):
+        deny("只能改已有的直连路由")
+
+
 def c_fio(a):
     r = a[1:]
     if "--readonly" not in r:
@@ -588,7 +617,7 @@ CHECKS = {
     "udevadm": c_udevadm, "modprobe": c_modprobe, "sysctl": c_sysctl, "ethtool": c_ethtool,
     "smartctl": c_smartctl, "blkid": c_fixed(("-t", "TYPE=bcache", "-o", "device")),
     "systemctl": c_fixed(("is-active", "iscsimgr_service")), "runuser": c_runuser, "fio": c_fio,
-    "ss": c_fixed(("-tnH",)),
+    "ss": c_fixed(("-tnH",)), "ip": c_ip,
 }
 
 

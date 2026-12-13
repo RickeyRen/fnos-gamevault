@@ -654,8 +654,7 @@ class IscsiManager:
                 "net.core.wmem_max": "33554432",
                 "net.ipv4.tcp_rmem": "4096 131072 33554432",
                 "net.ipv4.tcp_wmem": "4096 131072 33554432",
-                "net.core.default_qdisc": "fq",
-                "net.ipv4.tcp_congestion_control": "bbr",
+                # 不再改拥塞算法：BBR 在局域网里会让游戏盘慢一半，局域网改用 cubic 见 net_cc
             }
             for k, v in tcp_kv.items():
                 rc, out, err = run_cmd(["sysctl", "-w", f"{k}={v}"], timeout=3)

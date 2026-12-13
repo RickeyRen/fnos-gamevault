@@ -29,6 +29,7 @@ export const api = {
   scanLibrary: () => post<ActionResult>("api/library/scan"),
   setRole: (b: { volume_id: string; role: string; owner: string; display_name?: string; parent_base?: string; notes?: string }) =>
     post<ActionResult>("api/volumes/role", b),
+  setNetCC: (enable: boolean) => post<ActionResult & { results?: { item: string; ok: boolean; msg: string }[] }>("api/network/cc", { enable }),
   applyTuning: (b: Record<string, unknown>) => post<ActionResult & { results?: unknown }>("api/tuning/apply", b),
   createBase: (b: { engine: string; pool: string; name: string; size_gb: number; volblocksize?: string; format?: boolean; display_name?: string }) =>
     post<ActionResult>("api/clones/create-base", b),

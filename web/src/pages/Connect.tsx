@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { CheckCircle2, Network, Server, SlidersHorizontal, Terminal, XCircle } from "lucide-react";
+import { CheckCircle2, Gauge, Network, Server, SlidersHorizontal, Terminal, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -9,7 +9,7 @@ import { api } from "../lib/api";
 import { useData, useProMode } from "../lib/store";
 import { useToast } from "../ui/overlay";
 import { cn, fmtRate } from "../lib/format";
-import type { Tuning, Volume } from "../lib/types";
+import type { NetCC, Tuning, Volume } from "../lib/types";
 import { Badge, Button, Card, CardTitle, Empty, LiveDot, Page, Skeleton } from "../ui/core";
 import { Row, ScriptModal } from "./Volumes";
 
@@ -19,8 +19,6 @@ const RECOMMEND: Record<string, string> = {
   "net.core.wmem_max": "33554432",
   "net.ipv4.tcp_rmem": "4096 131072 33554432",
   "net.ipv4.tcp_wmem": "4096 131072 33554432",
-  "net.core.default_qdisc": "fq",
-  "net.ipv4.tcp_congestion_control": "bbr",
 };
 const LIO_REC: Record<string, string> = {
   MaxRecvDataSegmentLength: "262144",
@@ -33,7 +31,7 @@ const LIO_REC: Record<string, string> = {
 const norm = (s: string) => (s || "").replace(/\s+/g, " ").trim();
 
 export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
-  const { overview: o, live } = useData();
+  const { overview: o, live, refresh } = useData();
   const toast = useToast();
   const [tuning, setTuning] = useState<Tuning | null>(null);
   const [applying, setApplying] = useState(false);
@@ -86,6 +84,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
     return (
       <Page>
         <PageHeader title="连接" />
+        <NetCCCard cc={o.net_cc} onDone={refresh} />
         <Card>
           <CardTitle>玩家电脑</CardTitle>
           {players.length === 0 ? (
@@ -164,6 +163,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
   return (
     <Page>
       <PageHeader title="连接" sub="iSCSI Target、在线会话和网络调优" />
+      <NetCCCard cc={o.net_cc} onDone={refresh} pro />
 
       <div className="grid gap-3.5 @plg:grid-cols-3">
         <Card hover>
@@ -325,4 +325,53 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
 
 function Check({ ok }: { ok: boolean }) {
   return <span className={cn("grid h-5 w-5 place-items-center rounded-full", "text-[12px] font-bold", ok ? "bg-[color-mix(in_srgb,var(--green)_16%,transparent)] text-green" : "bg-[color-mix(in_srgb,var(--orange)_18%,transparent)] text-orange")}>{ok ? "✓" : "!"}</span>;
+}
+
+/** BBR 会让局域网里的游戏盘慢一半：有问题时醒目提示 + 一键修复；修好后专业模式里留一行状态 */
+function NetCCCard({ cc, onDone, pro }: { cc?: NetCC; onDone: () => Promise<void>; pro?: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!cc) return null;
+  const set = async (on: boolean) => {
+    setBusy(true);
+    try {
+      const r = await api.setNetCC(on);
+      toast(r.ok ? (on ? "已修复。电脑重新连接游戏盘后生效（重启电脑即可）" : "已恢复系统默认") : r.error || "没改成功", !r.ok);
+      await onDone();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (cc.needs_fix)
+    return (
+      <Card className="ring-1 ring-[color-mix(in_srgb,var(--orange)_45%,transparent)]">
+        <div className="flex flex-wrap items-center gap-3">
+          <Gauge size={22} className="shrink-0 text-orange" />
+          <div className="min-w-[14rem] flex-1">
+            <div className="text-[15px] font-semibold">网络设置会拖慢游戏盘</div>
+            <div className="mt-0.5 text-[12.5px] text-label-2">
+              NAS 在局域网里用的是 BBR 拥塞算法：适合外网，在 10G 以上的局域网里读游戏可能只有一半速度。修复只改局域网，外网照旧
+            </div>
+          </div>
+          <Button variant="primary" loading={busy} onClick={() => set(true)}>
+            一键修复
+          </Button>
+        </div>
+        {pro && <div className="mt-2 text-[11.5px] text-label-3">受影响：{cc.slow.join("、")}</div>}
+      </Card>
+    );
+  if (!pro || !cc.enabled) return null;
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <CheckCircle2 size={15} className="text-green" />
+        <span className="flex-1">局域网拥塞算法：cubic（{cc.routes.map((r) => r.dst).join("、")}）</span>
+        <Button size="sm" variant="ghost" loading={busy} onClick={() => set(false)}>
+          恢复默认
+        </Button>
+      </div>
+    </Card>
+  );
 }

@@ -27,6 +27,7 @@ import client_script
 import safety
 import priv
 import friendly_errors
+import net_cc
 import system_check
 import volume_ops
 from clone_orchestrator import CloneOrchestrator
@@ -528,6 +529,9 @@ def _reconcile_loop() -> None:
                     fixed = iscsi.fix_drift(e["iqn"], store.get_access(e["volume_id"]))
                     if fixed:
                         store.log_audit("iscsi_drift", e["name"], "ok", "已改回：" + "、".join(fixed))
+                fixed_cc = net_cc.maintain(bool(store.get_setting("lan_cubic", False)))
+                if fixed_cc:
+                    store.log_audit("lan_cubic", "network", "ok", "局域网路由重新改用 cubic：" + "、".join(fixed_cc))
                 r = iscsi.sync_fnos(force=first)
                 if not r.get("skipped"):
                     store.log_audit("fnos_iscsi_sync", "trim.iscsi", "ok" if r.get("ok") else "error", "写入飞牛 iSCSI 配置：" + str(r.get("message", "")))
@@ -647,6 +651,7 @@ def _build_overview(lite: bool = False) -> dict:
         "library": lib,
         "scan_running": _scan_running,
         "benchmark_running": bench.running,
+        "net_cc": net_cc.status(bool(store.get_setting("lan_cubic", False))),
     }
 
 
@@ -863,6 +868,9 @@ class GameVaultHandler(BaseHTTPRequestHandler):
 
         if path == "/api/library/custom":
             return self._send_json(_custom_games())
+
+        if path == "/api/network/cc":
+            return self._send_json(net_cc.status(bool(store.get_setting("lan_cubic", False))))
 
         if path == "/api/tuning":
             m = metrics.get_snapshot()
@@ -1165,6 +1173,16 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             store.log_audit("set_role", vid, "ok", f"role={body.get('role')} owner={body.get('owner')}")
             _trigger_async_scan()
             return self._send_json({"ok": True})
+
+        if path == "/api/network/cc":
+            on = bool(body.get("enable", True))
+            res = net_cc.apply(on)
+            if res["ok"]:
+                store.set_setting("lan_cubic", on)
+            store.log_audit("lan_cubic", "network", "ok" if res["ok"] else "error",
+                            ("局域网改用 cubic：" if on else "局域网恢复默认拥塞算法：") + json.dumps(res["results"], ensure_ascii=False))
+            res["status"] = net_cc.status(bool(store.get_setting("lan_cubic", False)))
+            return self._send_json(res, 200 if res["ok"] else 500)
 
         if path == "/api/tuning/apply":
             res = iscsi.apply_tuning(body)

@@ -41,6 +41,9 @@ export function computeAlerts(o: Overview | null, m: Metrics | null): Alert[] {
   const lib = o.library?.summary;
   if (lib && lib.reclaimable_duplicate_bytes > 20 * 1024 ** 3) out.push({ id: "dup", level: "info", title: `${lib.duplicate_waste_games} 款游戏重复占用空间`, detail: "几个玩家各装了一份；合并进母盘后只占一份空间", to: "library" });
 
+  if (o.net_cc?.needs_fix)
+    out.push({ id: "bbr", level: "warn", title: "网络设置会拖慢游戏盘", detail: "NAS 在局域网里用的是 BBR 拥塞算法，高速局域网下读游戏可能只有一半速度。到「连接」页一键修复", to: "connect" });
+
   const order: Record<Level, number> = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.level] - order[b.level]);
 }
