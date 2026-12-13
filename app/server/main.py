@@ -481,13 +481,35 @@ def _reconcile_exports_locked() -> None:
             # 克隆盘是快照，开机默认不激活
             run_cmd(["lvchange", "-ay", "-K", e["volume_id"][4:]], timeout=60)
         if not os.path.exists(e["device_path"]):
+            if _volume_gone(e["volume_id"]):
+                # 盘已经不在了（比如从 LVM 迁到 ZFS 后旧盘被删）：留着这条记录只会每 3 秒白试一次
+                store.remove_export(e["iqn"])
+                store.log_audit("iscsi_export", e["name"], "ok", "这块盘已不存在，清掉它的旧导出记录")
             continue
         res = iscsi.export_block(e["name"], e["device_path"], access=store.get_access(e["volume_id"]))
         store.log_audit("iscsi_export", e["name"], "ok" if res.get("ok") else "error", "自动恢复：" + str(res.get("message") or res.get("error", "")))
 
 
+def _volume_gone(volume_id: str) -> bool:
+    """确认一块盘确实不存在了（不是暂时没激活）。查不清楚时当作还在。"""
+    eng, _, name = volume_id.partition(":")
+    if eng == "zfs":
+        rc, _, err = run_cmd(["zfs", "list", "-H", "-o", "name", name], timeout=15)
+        return rc != 0 and "does not exist" in err
+    if eng == "lvm":
+        vg = name.split("/")[0]
+        rc, _, err = run_cmd(["vgs", "--noheadings", vg], timeout=15)
+        if rc != 0 and ("not found" in err or "Cannot process" in err):
+            return True
+        rc, _, err = run_cmd(["lvs", "--noheadings", name], timeout=15)
+        return rc != 0 and "not found" in err
+    return False
+
+
 def _exports_missing() -> bool:
-    return any(not os.path.isdir(os.path.join("/sys/kernel/config/target/iscsi", e["iqn"])) for e in store.list_exports())
+    # 设备都不在的记录不算「掉了」：它要等 30 秒一次的完整检查去确认、清理，不用每 3 秒追一次
+    return any(not os.path.isdir(os.path.join("/sys/kernel/config/target/iscsi", e["iqn"])) and os.path.exists(e["device_path"])
+               for e in store.list_exports())
 
 
 def _reconcile_loop() -> None:
