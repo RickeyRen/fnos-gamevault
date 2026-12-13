@@ -30,7 +30,7 @@ import friendly_errors
 import system_check
 import volume_ops
 from clone_orchestrator import CloneOrchestrator
-from game_scanner import scan_all_volumes
+from game_scanner import browse_volume, clean_path, scan_all_volumes
 from steam_art import Covers, attach
 from iscsi_manager import IscsiManager
 from merge_engine import MergeRunner, fix_clone_identity, format_ntfs, preview_from_library
@@ -133,6 +133,11 @@ def _fill_cached_covers() -> None:
     threading.Thread(target=_worker, name="gv-covers", daemon=True).start()
 
 
+def _custom_games() -> Dict[str, Any]:
+    c = store.get_setting("custom_games", {}) or {}
+    return {"add": list(c.get("add") or []), "hide": list(c.get("hide") or [])}
+
+
 def _trigger_async_scan() -> bool:
     global _scan_running
     with _scan_lock:
@@ -145,7 +150,7 @@ def _trigger_async_scan() -> bool:
         try:
             roles = store.get_volume_roles()
             st = storage.get_unified_storage(roles)
-            report = scan_all_volumes(st["volumes"])
+            report = scan_all_volumes(st["volumes"], _custom_games())
             _fill_covers(report)
             store.set_scan_cache(report, "library")
             store.log_audit("game_scan", "all_volumes", "ok", f"扫描完成，共识别 {report['summary']['total_unique_games']} 款游戏")
@@ -825,6 +830,18 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             lib = store.get_scan_cache("library")
             return self._send_json({"library": lib, "scan_running": _scan_running})
 
+        if path == "/api/library/browse":
+            vol = _find_volume((qs.get("volume_id") or [""])[0])
+            if not vol:
+                return self._send_json({"ok": False, "error": "找不到这块盘"}, 404)
+            if merger.running:
+                return self._send_json({"ok": False, "error": "合并进行中，结束后再浏览"}, 409)
+            res = browse_volume(vol, (qs.get("path") or ["/"])[0])
+            return self._send_json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/library/custom":
+            return self._send_json(_custom_games())
+
         if path == "/api/tuning":
             m = metrics.get_snapshot()
             pnic = (m.get("primary_nic") or {}).get("iface", "")
@@ -1074,6 +1091,38 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             res = safety.delete_restore_point(topo["base"], str(body.get("name", "")))
             store.log_audit("restore_point_delete", topo["base"]["name"], "ok" if res.get("ok") else "error", str(body.get("name", "")))
             return self._send_json(res)
+
+        if path == "/api/library/custom":
+            c = _custom_games()
+            act = body.get("action", "")
+            if act == "add":
+                p = clean_path(body.get("path", ""))
+                if not p or p == "/":
+                    return self._send_json({"ok": False, "error": "选一个游戏文件夹"}, 400)
+                name = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("name") or p.rsplit("/", 1)[-1]))[:64].strip() or p.rsplit("/", 1)[-1]
+                plat = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("platform") or ""))[:32].strip()
+                c["add"] = [m for m in c["add"] if m.get("path", "").lower() != p.lower()] + [{"path": p, "name": name, "platform": plat}]
+                if len(c["add"]) > 500:
+                    return self._send_json({"ok": False, "error": "手动添加的游戏太多了"}, 400)
+            elif act == "remove":
+                p = clean_path(body.get("path", ""))
+                c["add"] = [m for m in c["add"] if m.get("path", "").lower() != p.lower()]
+            elif act in ("hide", "unhide"):
+                key = str(body.get("key", "")).lower()[:200]
+                if not key or key.startswith(("steam:", "steamdir:")):
+                    return self._send_json({"ok": False, "error": "Steam 游戏不能隐藏"}, 400)
+                c["hide"] = [h for h in c["hide"] if h != key] + ([key] if act == "hide" else [])
+                if act == "hide":
+                    lib = store.get_scan_cache("library")
+                    if lib and lib.get("games"):
+                        lib["games"] = [g for g in lib["games"] if g.get("key") != key]
+                        store.set_scan_cache(lib, "library")
+            else:
+                return self._send_json({"ok": False, "error": "未知操作"}, 400)
+            store.set_setting("custom_games", c)
+            store.log_audit("custom_games", act, "ok", str(body.get("path") or body.get("key") or ""))
+            started = _trigger_async_scan()
+            return self._send_json({"ok": True, "custom": c, "scan_started": started})
 
         if path == "/api/library/scan":
             started = _trigger_async_scan()

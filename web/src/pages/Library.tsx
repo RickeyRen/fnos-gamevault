@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDownToLine, ChevronDown, Gamepad2, LayoutGrid, List, Moon, RefreshCw, Search } from "lucide-react";
+import { ArrowDownToLine, ChevronDown, EyeOff, FolderPlus, Gamepad2, LayoutGrid, List, Moon, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
@@ -13,6 +13,7 @@ import { BarsChart, DonutChart } from "../ui/charts";
 import { BytesStat } from "./Overview";
 import { Modal } from "../ui/overlay";
 import { fmtWhen, isIdle, lastTouched } from "../lib/games";
+import { AddGameDialog } from "./AddGame";
 
 // 键必须和后端 game_scanner 的 status 一致
 // label 给专业模式；plain / tip 给普通模式（小白看得懂的说法 + 鼠标悬停解释）
@@ -50,6 +51,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
   const [sort, setSort] = useState<Sort>("size");
   const [open, setOpen] = useState<string | null>(null);
   const [detail, setDetail] = useState<Game | null>(null);
+  const [adding, setAdding] = useState(false);
   const [view, setViewState] = useState<View>(() => (localStorage.getItem("gv-lib-view") as View) || "wall");
   const setView = (v: View) => {
     setViewState(v);
@@ -80,6 +82,7 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
 
   return (
     <Page>
+      {lib && <AddGameDialog open={adding} onClose={() => setAdding(false)} lib={lib} />}
       <PageHeader
         title="游戏库"
         sub={
@@ -88,9 +91,16 @@ export default function LibraryPage(_: { go: (p: PageKey) => void }) {
             : lib ? `${fmtAgo(lib.scanned_at)}更新` : "还没扫描过"
         }
         right={
-          <Button variant="primary" icon={<RefreshCw size={15} className={scanning ? "animate-spin" : ""} />} disabled={scanning} onClick={() => run("scan", api.scanLibrary, "已开始扫描，完成后自动刷新")}>
-            {scanning ? "扫描中…" : "重新扫描"}
-          </Button>
+          <div className="flex gap-2">
+            {lib && lib.volumes.length > 0 && (
+              <Button icon={<FolderPlus size={15} />} onClick={() => setAdding(true)}>
+                添加游戏
+              </Button>
+            )}
+            <Button variant="primary" icon={<RefreshCw size={15} className={scanning ? "animate-spin" : ""} />} disabled={scanning} onClick={() => run("scan", api.scanLibrary, "已开始扫描，完成后自动刷新")}>
+              {scanning ? "扫描中…" : "重新扫描"}
+            </Button>
+          </div>
         }
       />
 
@@ -378,12 +388,22 @@ function Insight({ icon, tone, title, sub, games, onClick }: { icon: React.React
 
 /** 点开一款游戏：大横幅、简介、每块盘上的版本和最后游玩 */
 function GameDetail({ g, pro, onClose }: { g: Game | null; pro: boolean; onClose: () => void }) {
+  const { busy, run } = useAction();
+  const manual = g?.key.startsWith("manual:");
+  const drop = async () => {
+    if (!g) return;
+    const r = manual
+      ? await run("drop", () => api.removeCustomGame(g.instances[0]?.install_path || g.key.slice(7)), "已移除，正在重新扫描")
+      : await run("drop", () => api.hideGame(g.key), "已隐藏");
+    if (r) onClose();
+  };
   return (
     <Modal open={!!g} onOpenChange={(v) => !v && onClose()} title={g?.name ?? ""} width={560}>
       {g && (
         <div className="grid gap-3.5 text-[13px] leading-relaxed">
           <Cover g={g} className="aspect-[460/215] w-full rounded-[14px]" />
           <div className="flex flex-wrap items-center gap-1.5">
+            {!g.appid && g.platform && <Badge t="gray">{g.platform}</Badge>}
             {g.genres?.map((x) => <Badge key={x} t="gray">{x}</Badge>)}
             <span className="text-[12px] text-label-2">{fmtBytes(g.size_bytes)}</span>
           </div>
@@ -403,10 +423,15 @@ function GameDetail({ g, pro, onClose }: { g: Game | null; pro: boolean; onClose
               <div key={ins.volume_id + ins.install_path} className="flex items-center gap-3 rounded-[12px] bg-fill px-3.5 py-2 text-[12.5px]">
                 <span className="min-w-0 flex-1 truncate font-semibold">{ins.role === "base" ? "母盘" : ins.owner || "—"}</span>
                 {pro && <span className="text-label-2">build {ins.buildid || "—"}</span>}
-                <span className="text-label-2">{ins.last_played ? `${fmtWhen(ins.last_played)}玩过` : "没玩过"}</span>
+                {g.appid ? <span className="text-label-2">{ins.last_played ? `${fmtWhen(ins.last_played)}玩过` : "没玩过"}</span> : <span className="truncate text-label-2">{ins.install_path}</span>}
               </div>
             ))}
           </div>
+          {!g.appid && (
+            <Button size="sm" icon={<EyeOff size={14} />} loading={busy === "drop"} onClick={drop} className="justify-self-start">
+              {manual ? "从游戏库移除" : "这不是游戏，隐藏"}
+            </Button>
+          )}
         </div>
       )}
     </Modal>

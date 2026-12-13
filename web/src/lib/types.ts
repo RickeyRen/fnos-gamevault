@@ -277,6 +277,11 @@ export interface LibraryVolume {
   scan_error: string;
 }
 
+export interface CustomGames {
+  add: { path: string; name: string; platform: string }[];
+  hide: string[];
+}
+
 export interface Library {
   scanned_at: number;
   summary: {

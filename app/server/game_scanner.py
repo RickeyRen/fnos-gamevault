@@ -30,17 +30,70 @@ KNOWN_NON_STEAM_DIRS: List[Tuple[str, str, str]] = [
     ("genshin impact", "原神 (Genshin Impact)", "HoYoverse"),
 ]
 
-NESTED_PLATFORM_CONTAINERS: Dict[str, str] = {
-    "mihoyo": "HoYoverse",
-    "ww": "Kuro Games",
-    "wegameapps": "WeGame",
-    "freegame": "Local / DRM-Free",
-    "epic games": "Epic Games",
-    "epic": "Epic Games",
-    "ea games": "EA App",
-    "ubisoft": "Ubisoft",
-    "riot games": "Riot Games",
+# 启动器的游戏库文件夹：盘根目录名（小写）→ (候选子路径, 平台)。子路径按顺序试，第一个存在的就是游戏所在层。
+# 只是默认平台：游戏文件夹里有平台标记（见 _platform_by_markers）时以标记为准。
+LAUNCHER_CONTAINERS: Dict[str, Tuple[Tuple[str, ...], str]] = {
+    "wegameapps": (("rail_apps",), "WeGame"),
+    "epic games": (("",), "Epic Games"),
+    "epic": (("",), "Epic Games"),
+    "ea games": (("",), "EA App"),
+    "ea app": (("",), "EA App"),
+    "origin games": (("",), "EA App"),
+    "ubisoft": (("Ubisoft Game Launcher/games", "games", ""), "Ubisoft"),
+    "ubisoft game launcher": (("games",), "Ubisoft"),
+    "ubisoft games": (("",), "Ubisoft"),
+    "gog games": (("",), "GOG"),
+    "gog galaxy": (("Games",), "GOG"),
+    "riot games": (("",), "Riot Games"),
+    "rockstar games": (("",), "Rockstar"),
+    "amazon games": (("Library", ""), "Amazon Games"),
+    "xboxgames": (("",), "Xbox"),
+    "battle.net": (("",), "Battle.net"),
+    "mihoyo": (("",), "HoYoverse"),
+    "hoyoplay": (("games", ""), "HoYoverse"),
+    "ww": (("",), "Kuro Games"),
+    "freegame": (("",), "其他"),
+    "games": (("",), "其他"),
+    "game": (("",), "其他"),
+    "游戏": (("",), "其他"),
 }
+# 兼容旧名字（别处可能还在用）
+NESTED_PLATFORM_CONTAINERS: Dict[str, str] = {k: v[1] for k, v in LAUNCHER_CONTAINERS.items()}
+
+# 不当游戏看的盘根目录
+_ROOT_SKIP = {"steamlibrary", "steam", "steamapps", "system volume information", "$recycle.bin", "recovery", "msocache",
+              "cloudmusic", "lolhexguid", "mineradio", "mineradiocache", "program files", "program files (x86)",
+              "programdata", "windows", "users", "drivers", "config.msi", "windowsapps", "wpsystem", "found.000", "found.001"}
+_CHILD_SKIP = {"downloading", "common_apps", "dependency_shared(999998)", "launcher", "_commonredist", "directx", "redist",
+               "ubisoft game launcher", "cache", "logs", "temp", "tmp"}
+
+
+def _platform_by_markers(names: List[str]) -> str:
+    """看一个文件夹的直接内容判断它是哪个平台装的游戏，认不出返回空串。"""
+    low = {n.lower() for n in names}
+    if ".egstore" in low:
+        return "Epic Games"
+    if ".build.info" in low or ".product.db" in low:
+        return "Battle.net"
+    if "__installer" in low:
+        return "EA App"
+    if "uplay_install.state" in low:
+        return "Ubisoft"
+    if any(n.startswith("goggame-") for n in low):
+        return "GOG"
+    if "microsoftgame.config" in low or "appxmanifest.xml" in low:
+        return "Xbox"
+    return ""
+
+
+def _looks_like_game(entries: List[Tuple[str, int]]) -> bool:
+    """没有平台标记的文件夹：顶层有 .exe，且带常见游戏引擎的痕迹，才当成游戏。"""
+    low = {n.lower() for n, _ in entries}
+    if not any(n.endswith(".exe") for n in low):
+        return False
+    engine_hint = {"unityplayer.dll", "engine", "binaries", "bin", "x64", "win64", "data", "game", "content",
+                   "pak", "paks", "bin64", "launcher.exe"}
+    return bool(low & engine_hint) or any(n.endswith("_data") for n in low)
 
 
 def _find_ntfs_partition_offset(dev_path: str) -> Optional[int]:
@@ -189,7 +242,7 @@ def _display_name(raw: str, plat: str) -> str:
     return f"{plat} 游戏 {m.group(1)}" if m else f"{plat} 游戏（名称损坏）"
 
 
-def scan_volume_games(volume: Dict[str, Any]) -> Dict[str, Any]:
+def scan_volume_games(volume: Dict[str, Any], custom: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Scan a single block volume read-only for Steam & multi-platform games."""
     dev_path = volume.get("real_device") or volume.get("device_path") or ""
     result: Dict[str, Any] = {
@@ -289,51 +342,77 @@ def scan_volume_games(volume: Dict[str, Any]) -> Dict[str, Any]:
                         "size_estimated": True,
                     })
 
-        # 2. Detect non-Steam PC games & nested launchers
+        # 2. 非 Steam 游戏：已知文件夹名、启动器的游戏库文件夹、带平台标记或像游戏的文件夹、手动添加的
         known_map = {k: (disp, plat) for k, disp, plat in KNOWN_NON_STEAM_DIRS}
+        custom = custom or {}
+        hidden = {h.lower() for h in custom.get("hide", [])}
+        manual = custom.get("add", [])
+        manual_paths = {m["path"].rstrip("/").lower() for m in manual}
+        seen_keys = set()
+
+        def _add(key: str, name: str, plat: str, path: str) -> None:
+            if key in seen_keys or key in hidden or path.rstrip("/").lower() in manual_paths:
+                return
+            est_sz, est = sizer.size(path)
+            if not est and est_sz == 0:
+                return  # 空目录不是游戏
+            seen_keys.add(key)
+            games.append({"key": key, "appid": "", "name": name, "platform": plat, "install_path": path,
+                          "size_bytes": est_sz, "buildid": "", "last_updated": 0, "size_estimated": est})
+
         with sizer:
             for name, sz in root_entries:
                 if sz != 0:
                     continue
                 low = name.lower()
-                if low in ("steamlibrary", "steam", "steamapps", "system volume information", "cloudmusic", "lolhexguid", "mineradio", "mineradiocache", "program files", "program files (x86)"):
+                if low in _ROOT_SKIP or low.startswith(("$", ".")):
                     continue
                 if low in known_map:
                     disp, plat = known_map[low]
-                    est_sz, est = sizer.size(f"/{name}")
-                    if not est and est_sz == 0:
-                        continue  # 空目录不是游戏
-                    games.append({
-                        "key": f"{plat.lower()}:{low}",
-                        "appid": "",
-                        "name": disp,
-                        "platform": plat,
-                        "install_path": f"/{name}",
-                        "size_bytes": est_sz,
-                        "buildid": "",
-                        "last_updated": 0,
-                        "size_estimated": est,
-                    })
-                elif low in NESTED_PLATFORM_CONTAINERS:
-                    plat = NESTED_PLATFORM_CONTAINERS[low]
-                    sub_path = f"/{name}/rail_apps" if low == "wegameapps" else f"/{name}"
-                    for sub_name, sub_sz in _ntfsls(loop_dev, sub_path):
-                        if sub_sz != 0 or sub_name.lower() in ("downloading", "common_apps", "dependency_shared(999998)"):
+                    _add(f"{plat.lower()}:{low}", disp, plat, f"/{name}")
+                elif low in LAUNCHER_CONTAINERS:
+                    subs, plat = LAUNCHER_CONTAINERS[low]
+                    for sub in subs:
+                        sub_path = f"/{name}/{sub}".rstrip("/") if sub else f"/{name}"
+                        children = _ntfsls(loop_dev, sub_path)
+                        if not children:
                             continue
-                        est_sz, est = sizer.size(f"{sub_path}/{sub_name}")
-                        if not est and est_sz == 0:
+                        kids = [(c, csz) for c, csz in children if csz == 0 and c.lower() not in _CHILD_SKIP
+                                and not c.startswith(("$", "."))]
+                        # 子路径里只有一层启动器自己的目录（比如 Ubisoft 根目录下的 Ubisoft Game Launcher），继续试下一个候选
+                        if sub == "" and len(subs) > 1 and not kids:
                             continue
-                        games.append({
-                            "key": f"{plat.lower()}:{sub_name.lower()}",
-                            "appid": "",
-                            "name": _display_name(sub_name, plat),
-                            "platform": plat,
-                            "install_path": f"{sub_path}/{sub_name}",
-                            "size_bytes": est_sz,
-                            "buildid": "",
-                            "last_updated": 0,
-                            "size_estimated": est,
-                        })
+                        for sub_name, _ in kids:
+                            cpath = f"{sub_path}/{sub_name}"
+                            cplat = plat
+                            if plat in ("其他", "Epic Games", "Battle.net"):
+                                # 放在游戏文件夹里的都算游戏；有平台标记时换成真正的平台
+                                cplat = _platform_by_markers([n for n, _ in _ntfsls(loop_dev, cpath)]) or plat
+                            _add(f"{cplat.lower()}:{sub_name.lower()}", _display_name(sub_name, cplat), cplat, cpath)
+                        break
+                else:
+                    # 盘根目录下没登记过的文件夹：有平台标记（Epic / 战网 / EA / 育碧 / GOG / Xbox）或明显是游戏才算
+                    inner = _ntfsls(loop_dev, f"/{name}")
+                    plat = _platform_by_markers([n for n, _ in inner])
+                    if not plat and _looks_like_game(inner):
+                        plat = "其他"
+                    if plat:
+                        _add(f"{plat.lower()}:{low}", name, plat, f"/{name}")
+
+            # 手动添加的：这块盘上有这个文件夹才算
+            for m in manual:
+                path = "/" + m["path"].strip("/")
+                parent, _, leaf = path.rpartition("/")
+                if not leaf or not any(n == leaf and z == 0 for n, z in _ntfsls(loop_dev, parent or "/")):
+                    continue
+                key = "manual:" + path.lower()
+                if key in hidden:
+                    continue
+                est_sz, est = sizer.size(path)
+                seen_keys.add(key)
+                games.append({"key": key, "appid": "", "name": m.get("name") or leaf, "platform": m.get("platform") or "手动添加",
+                              "install_path": path, "size_bytes": est_sz, "buildid": "", "last_updated": 0,
+                              "size_estimated": est, "manual": True})
 
         games.sort(key=lambda g: g["size_bytes"], reverse=True)
         result["games"] = games
@@ -343,11 +422,11 @@ def scan_volume_games(volume: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def scan_all_volumes(volumes: List[Dict[str, Any]]) -> Dict[str, Any]:
+def scan_all_volumes(volumes: List[Dict[str, Any]], custom: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Scan all game volumes and build the unified cross-volume sharing & dedup report."""
     vol_reports = []
     for v in volumes:
-        vol_reports.append(scan_volume_games(v))
+        vol_reports.append(scan_volume_games(v, custom))
 
     # Build map of base volumes for clone resolution
     base_games_by_origin: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -499,3 +578,40 @@ def scan_all_volumes(volumes: List[Dict[str, Any]]) -> Dict[str, Any]:
         "volumes": vol_reports,
         "games": unified_games,
     }
+
+
+def clean_path(path: str) -> str:
+    """把用户给的盘内路径规范成 /A/B 的形式；含 .. 或控制字符的直接拒绝（返回空串）。"""
+    parts = [x for x in str(path or "").replace("\\", "/").split("/") if x not in ("", ".")]
+    if any(x == ".." or re.search(r"[\x00-\x1f\x7f]", x) for x in parts):
+        return ""
+    return "/" + "/".join(parts)
+
+
+def browse_volume(volume: Dict[str, Any], path: str) -> Dict[str, Any]:
+    """只读列出一块盘上某个文件夹里的子文件夹，并标出看起来是哪个平台的游戏。给「手动添加游戏」选文件夹用。"""
+    path = clean_path(path) or "/"
+    dev_path = volume.get("real_device") or volume.get("device_path") or ""
+    if not dev_path or not os.path.exists(dev_path):
+        return {"ok": False, "error": "找不到这块盘的设备"}
+    offset = _find_ntfs_partition_offset(dev_path)
+    if offset is None:
+        return {"ok": False, "error": "这块盘还没有 NTFS 分区"}
+    rc, loop_out, err = run_cmd(["losetup", "-f", "--show", "-r", "-o", str(offset), dev_path], timeout=10)
+    if rc != 0 or not loop_out.strip():
+        return {"ok": False, "error": err.strip() or "losetup 失败"}
+    loop_dev = loop_out.strip()
+    try:
+        entries = _ntfsls(loop_dev, path)
+        dirs = sorted([n for n, z in entries if z == 0 and not n.startswith(("$", "."))], key=str.lower)
+        out = []
+        for i, n in enumerate(dirs[:300]):
+            plat, game = "", False
+            if i < 80:  # 太多的话后面的只列名字，不逐个看
+                inner = _ntfsls(loop_dev, f"{path.rstrip('/')}/{n}")
+                plat = _platform_by_markers([x for x, _ in inner])
+                game = bool(plat) or _looks_like_game(inner)
+            out.append({"name": n, "platform": plat, "game": game})
+        return {"ok": True, "path": path, "dirs": out, "truncated": len(dirs) > 300}
+    finally:
+        run_cmd(["losetup", "-d", loop_dev], timeout=8)

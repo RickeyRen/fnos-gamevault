@@ -1,4 +1,4 @@
-import type { AuditItem, BenchItem, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SafetyInfo, SystemInfo, Tuning } from "./types";
+import type { AuditItem, CustomGames, BenchItem, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SafetyInfo, SystemInfo, Tuning } from "./types";
 
 /** 会话过期 / 未登录：通知 AuthGate 回到登录页 */
 export const AUTH_EVENT = "gv-auth-required";
@@ -58,6 +58,14 @@ export const api = {
   deleteVolume: (b: { volume_id: string; confirm_name: string }) => post<ActionResult>("api/volumes/delete", b),
   fsList: (path: string) => req<FsList>(`api/fs/list?path=${encodeURIComponent(path)}`),
   mergeImport: (roots: Record<string, string>) => post<ActionResult>("api/merge/import", { roots }),
+  browseVolume: (volume_id: string, path: string) =>
+    req<{ ok: boolean; path: string; dirs: { name: string; platform: string; game: boolean }[]; truncated: boolean; error?: string }>(
+      `api/library/browse?volume_id=${encodeURIComponent(volume_id)}&path=${encodeURIComponent(path)}`,
+    ),
+  customGames: () => req<CustomGames>("api/library/custom"),
+  addCustomGame: (b: { path: string; name: string; platform: string }) => post<ActionResult>("api/library/custom", { action: "add", ...b }),
+  removeCustomGame: (path: string) => post<ActionResult>("api/library/custom", { action: "remove", path }),
+  hideGame: (key: string, hide = true) => post<ActionResult>("api/library/custom", { action: hide ? "hide" : "unhide", key }),
   safety: () => req<SafetyInfo>("api/safety"),
   rollback: (name: string) => post<ActionResult>("api/safety/rollback", { name }),
   deleteRestorePoint: (name: string) => post<ActionResult>("api/safety/restore-point/delete", { name }),
