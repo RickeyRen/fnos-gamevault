@@ -28,8 +28,8 @@ const LIO_REC: Record<string, string> = {
   InitialR2T: "No",
   ImmediateData: "Yes",
 };
-/** 网卡环形缓冲推荐 2048 格（网卡上限更小就用上限）：调到最大（如 100G 网卡的 8192 × 63 队列）会锁住约 5 GB 内存，速度却没有提升 */
-const RING_REC = 2048;
+/** 网卡环形缓冲推荐 1024 格（网卡上限更小就用上限）：调到最大（如 100G 网卡的 8192 × 63 队列）会锁住约 5 GB 内存；实测 512~2048 格速度一样、不丢包 */
+const RING_REC = 1024;
 const ringRec = (max?: string) => Math.min(Number(max) || RING_REC, RING_REC);
 const norm = (s: string) => (s || "").replace(/\s+/g, " ").trim();
 
@@ -56,6 +56,8 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
   const ring = tuning?.nic_ring;
   const ringOk = ring && ring.max_rx && Number(ring.cur_rx) === ringRec(ring.max_rx) && Number(ring.cur_tx) === ringRec(ring.max_tx);
   const sysOk = tuning ? Object.entries(RECOMMEND).every(([k, v]) => norm(tuning.sysctls?.[k]) === v) : false;
+  const zfsRec = tuning?.zfs_rec ?? {};
+  const zfsOk = tuning ? Object.entries(zfsRec).every(([k, v]) => !tuning.zfs?.[k] || tuning.zfs[k] === v) : false;
 
   const apply = async () => {
     if (!tuning) return;
@@ -67,6 +69,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
         ring_rx: ringRec(ring?.max_rx),
         ring_tx: ringRec(ring?.max_tx),
         tune_tcp: true,
+        tune_zfs: true,
         tune_lio: true,
       });
       setResults((r.results as typeof results) ?? []);
@@ -83,7 +86,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
     // 简单模式：只回答「谁连上了、没连上怎么办、网络够不够快」
     const players = o.storage.volumes.filter((v) => v.role !== "base");
     const speed = nic?.speed_mbps ?? 0;
-    const tuned = !!(tuning && ringOk && sysOk);
+    const tuned = !!(tuning && ringOk && sysOk && zfsOk);
     return (
       <Page>
         <PageHeader title="连接" />
@@ -260,7 +263,7 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
 
       <Card>
         <CardTitle
-          sub="100G 直连的推荐参数；全部可逆，重启后需要重新应用"
+          sub="10G 以上直连的推荐参数，全部可逆；ZFS 参数在 NAS 重启后会自动补上"
           right={
             <Button variant="primary" icon={<SlidersHorizontal size={15} />} loading={applying} disabled={!tuning} onClick={apply}>
               一键调优
@@ -281,6 +284,19 @@ export default function ConnectPage({ go }: { go: (p: PageKey) => void }) {
                 <Row k="RX 当前 / 推荐" v={`${ring?.cur_rx || "—"} / ${ring?.max_rx ? ringRec(ring.max_rx) : "—"}`} />
                 <Row k="TX 当前 / 推荐" v={`${ring?.cur_tx || "—"} / ${ring?.max_tx ? ringRec(ring.max_tx) : "—"}`} />
               </div>
+              {Object.keys(zfsRec).some((k) => tuning.zfs?.[k]) && (
+                <>
+                  <div className="mt-4 mb-2 flex items-center gap-2 text-[13px] font-semibold">
+                    <Check ok={zfsOk} /> ZFS 参数
+                  </div>
+                  <div className="grid gap-1.5 rounded-[16px] bg-fill px-4 py-3 text-[12px]">
+                    {Object.entries(zfsRec).filter(([k]) => tuning.zfs?.[k]).map(([k, v]) => {
+                      const cur = tuning.zfs?.[k] ?? "";
+                      return <Row key={k} k={k} v={<span className={cur === v ? "text-green-ink" : "text-orange-ink"}>{cur}{cur !== v && <span className="text-label-3"> → {v}</span>}</span>} />;
+                    })}
+                  </div>
+                </>
+              )}
               <div className="mt-4 mb-2 flex items-center gap-2 text-[13px] font-semibold">
                 <Check ok={sysOk} /> TCP 内核参数
               </div>

@@ -529,6 +529,9 @@ def _reconcile_loop() -> None:
                     fixed = iscsi.fix_drift(e["iqn"], store.get_access(e["volume_id"]))
                     if fixed:
                         store.log_audit("iscsi_drift", e["name"], "ok", "已改回：" + "、".join(fixed))
+                if store.get_setting("zfs_tune", False):
+                    for x in iscsi.apply_zfs_tune():
+                        store.log_audit("zfs_tune", "zfs", "ok" if x["ok"] else "error", "重新应用：" + x["item"] + " " + x["msg"])
                 fixed_cc = net_cc.maintain(bool(store.get_setting("lan_cubic", False)))
                 if fixed_cc:
                     store.log_audit("lan_cubic", "network", "ok", "局域网路由重新改用 cubic：" + "、".join(fixed_cc))
@@ -1186,6 +1189,8 @@ class GameVaultHandler(BaseHTTPRequestHandler):
 
         if path == "/api/tuning/apply":
             res = iscsi.apply_tuning(body)
+            if body.get("tune_zfs"):
+                store.set_setting("zfs_tune", True)  # 运行时参数重启会丢，后台每 30 秒补
             store.log_audit("apply_tuning", "system", "ok" if res["ok"] else "partial", json.dumps(res["results"], ensure_ascii=False))
             return self._send_json(res)
 

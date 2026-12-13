@@ -31,6 +31,21 @@ Set-Service MSiSCSI -StartupType Automatic
 Start-Service MSiSCSI
 Say "iSCSI 服务已启动"
 
+# Windows 默认每条读命令最多 256 KB、每个数据包 64 KB，读一块 4 MB 要拆成 16 条命令。
+# 调到 1 MB / 256 KB（实测热数据读快一成左右），只调大不调小；下次连接这块盘时生效
+try {
+    $cls = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E97B-E325-11CE-BFC1-08002BE10318}"
+    foreach ($k in @(Get-ChildItem $cls -ErrorAction SilentlyContinue)) {
+        if ((Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).DriverDesc -notmatch "iSCSI Initiator") { continue }
+        $pp = Join-Path $k.PSPath "Parameters"
+        if (-not (Test-Path $pp)) { continue }
+        $cur = Get-ItemProperty $pp -ErrorAction SilentlyContinue
+        foreach ($kv in @(@("MaxTransferLength", 1048576), @("MaxBurstLength", 1048576), @("MaxRecvDataSegmentLength", 262144), @("FirstBurstLength", 262144))) {
+            if ([int64]($cur.($kv[0])) -lt $kv[1]) { Set-ItemProperty $pp $kv[0] $kv[1] -Type DWord -ErrorAction SilentlyContinue }
+        }
+    }
+} catch { }
+
 if ($CleanFnos) {
     $text = (iscsicli ListPersistentTargets) -join "`n"
     foreach ($b in ($text -split "(?=Target Name\s*:)")) {

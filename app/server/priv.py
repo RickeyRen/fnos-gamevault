@@ -98,7 +98,7 @@ def write(path: str, value: str) -> None:
 
 
 def sysfs_write(path: str, value: str) -> None:
-    """bcache 的 sysfs 开关。"""
+    """bcache 的 sysfs 开关，和 ZFS 的两个性能参数（见 iscsi_manager.ZFS_TUNE）。"""
     if IS_ROOT:
         with open(path, "w", encoding="utf-8") as f:
             f.write(value)

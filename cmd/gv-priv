@@ -722,6 +722,12 @@ def op_sysfs(req):
     if path == "/sys/fs/bcache/register_quiet":
         if not re.match(r"^/dev/[A-Za-z0-9_/-]+$", val) or not stat.S_ISBLK(os.stat(val).st_mode):
             deny("只能注册块设备")
+    elif path == "/sys/module/zfs/parameters/zvol_use_blk_mq":
+        if val.strip() not in ("0", "1"):
+            deny("zvol_use_blk_mq 只能是 0 或 1")
+    elif path == "/sys/module/zfs/parameters/l2arc_write_max":
+        if not val.strip().isdigit() or not (8 << 20) <= int(val.strip()) <= (1 << 30):
+            deny("l2arc_write_max 只能在 8 MB ~ 1 GB 之间")
     elif not re.match(r"^/sys/block/bcache\d+/bcache/(cache_mode|sequential_cutoff|writeback_percent)$", path) \
             or not re.match(r"^[a-z0-9]{1,16}\n?$", val):
         deny("sysfs 写入不在白名单")

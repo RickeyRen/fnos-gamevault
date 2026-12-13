@@ -326,6 +326,9 @@ export interface Tuning {
   primary_nic: string;
   nic_ring: { max_rx: string; max_tx: string; cur_rx: string; cur_tx: string };
   sysctls: Record<string, string>;
+  /** ZFS 性能参数当前值；空字符串 = 这台 NAS 没有这个参数 */
+  zfs?: Record<string, string>;
+  zfs_rec?: Record<string, string>;
   targets: { iqn: string; params: Record<string, string> }[];
 }
 
