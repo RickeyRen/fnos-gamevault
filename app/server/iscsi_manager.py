@@ -549,6 +549,45 @@ class IscsiManager:
         return {"ok": True, "message": f"已取消导出 {iqn}"}
 
     @staticmethod
+    def release_device(device_path: str) -> Dict[str, Any]:
+        """删盘前放掉所有还指着这块盘的 LIO 后端。
+
+        以前中途失败、或者飞牛自带 iSCSI 服务建过的后端，会以任意名字留在 iblock_0 / iblock_90 等
+        HBA 下面，enable=1 时一直独占这块盘，zfs destroy 就报 dataset is busy。
+        还被某个 LUN 用着（盘真的在导出）就不动，返回 busy。"""
+        dev = os.path.realpath(device_path) if device_path else ""
+        if not dev:
+            return {"ok": True, "released": []}
+        in_use = set()
+        for link in glob.glob(os.path.join(CONFIGFS_ISCSI, "*", "tpgt_*", "lun", "lun_*", "*")):
+            if os.path.islink(link):
+                in_use.add(os.path.realpath(link))
+        released, busy = [], []
+        with lio_lock():
+            for b in glob.glob(os.path.join(CONFIGFS_CORE, "iblock_*", "*")):
+                if not os.path.isdir(b) or os.path.basename(b) in ("hba_info", "hba_mode"):
+                    continue
+                udev = _read_text(os.path.join(b, "udev_path")).strip()
+                if not udev or os.path.realpath(udev) != dev:
+                    continue
+                if os.path.realpath(b) in in_use:
+                    busy.append(os.path.relpath(b, CONFIGFS_CORE))
+                    continue
+                try:
+                    IscsiManager._w(os.path.join(b, "enable"), "0")
+                except OSError:
+                    pass  # 内核常不让写 0，直接 rmdir 也能放掉
+                try:
+                    priv.rmdir(b)
+                    released.append(os.path.relpath(b, CONFIGFS_CORE))
+                except OSError:
+                    busy.append(os.path.relpath(b, CONFIGFS_CORE))
+        if busy:
+            return {"ok": False, "released": released,
+                    "error": "这块盘还在 iSCSI 里被用着（" + "、".join(busy) + "）。先在「游戏盘」里取消导出，或在飞牛的 iSCSI 设置里删掉指向它的目标"}
+        return {"ok": True, "released": released}
+
+    @staticmethod
     def _sweep_backstores() -> None:
         """以前中途失败留下的孤立后端会一直占着盘（删卷时报 in use）。还被 LUN 用着的后端内核不让删，自动跳过。"""
         for b in glob.glob(os.path.join(CONFIGFS_CORE, "iblock_90", "gv_*")):

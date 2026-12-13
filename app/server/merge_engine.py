@@ -123,8 +123,8 @@ def _dev_numbers(name: str) -> List[str]:
     return nums
 
 
-def device_busy(device_path: str) -> bool:
-    """块设备是否还被别人用着：被挂载、被 device-mapper / loop 套着（holders），或还是 iSCSI 后端。
+def busy_reason(device_path: str) -> str:
+    """块设备还被谁用着；没人用返回空串。看：被挂载、被 device-mapper / loop 套着（holders）、还是 iSCSI 后端。
 
     device-mapper 设备（dm-N，比如 LVM 卷）另外看 dm 的打开计数。
     ZFS zvol（zdN）、普通盘不是 dm 设备，dmsetup info 对它们必然报错：以前把报错当成「被占用」，
@@ -134,18 +134,18 @@ def device_busy(device_path: str) -> bool:
     if name.startswith("dm-"):
         rc, out, _ = run_cmd(["dmsetup", "info", "-c", "--noheadings", "-o", "open", "-j", _read_major(real), "-m", _read_minor(real)], timeout=5)
         if rc != 0 or out.strip() not in ("0", ""):
-            return True
+            return "还有程序打开着它"
     base = os.path.join("/sys/block", name)
     parts = [x for x in (os.listdir(base) if os.path.isdir(base) else []) if x.startswith(name)]
     for d in [base] + [os.path.join(base, x) for x in parts]:
         h = os.path.join(d, "holders")
         if os.path.isdir(h) and os.listdir(h):
-            return True
+            return "被 " + "、".join(sorted(os.listdir(h))) + " 套着"
     nums = set(_dev_numbers(name))
     try:
         with open("/proc/self/mountinfo", encoding="utf-8") as f:
             if any(line.split()[2] in nums for line in f if len(line.split()) > 2):
-                return True
+                return "被挂载着"
     except OSError:
         pass
     # 还挂在 iSCSI 后端上（取消导出会删掉 GameVault 自己的后端；这里防的是别的程序或残留）
@@ -156,16 +156,31 @@ def device_busy(device_path: str) -> bool:
         except OSError:
             continue
         if p and (p == device_path or os.path.realpath(p) == real):
-            return True
-    return False
+            return "还是 iSCSI 后端 " + "/".join(up.split("/")[-3:-1])
+    return ""
+
+
+def device_busy(device_path: str) -> bool:
+    return bool(busy_reason(device_path))
 
 
 def wait_released(device_path: str, timeout: float = 30) -> bool:
-    """等块设备没人用（见 device_busy）。"""
+    """等块设备没人用（见 busy_reason）。没被任何 LUN 用着的残留 iSCSI 后端（以前中途失败、
+    或飞牛自带 iSCSI 建过的）不会自己消失，先放掉它们，免得每次合并都报「被占用」。"""
     end = time.time() + timeout
+    swept = False
     while True:
-        if not device_busy(device_path):
+        why = busy_reason(device_path)
+        if not why:
             return True
+        if not swept and why.startswith("还是 iSCSI 后端"):
+            swept = True
+            try:
+                from iscsi_manager import IscsiManager
+                IscsiManager.release_device(device_path)
+            except Exception:
+                pass
+            continue
         if time.time() >= end:
             return False
         time.sleep(0.5)
@@ -602,7 +617,7 @@ class MergeRunner:
                     self._log(f"{who} 的电脑开着，它的盘快照{why}，这次先不读它", "warn")
                 continue
             if not wait_released(v["device_path"]):
-                self._log(f"{who} 的盘还被占用，体检可能读不到", "warn")
+                self._log(f"{who} 的盘还被占用（{busy_reason(v['device_path']) or '刚刚释放'}），体检可能读不到", "warn")
             h = safety.ntfs_health(v["device_path"], v["name"])
             if h.get("ok"):
                 continue
@@ -700,7 +715,7 @@ class MergeRunner:
     def _rebuild(self, clones: List[Dict[str, Any]], base: Dict[str, Any], result: Dict[str, Any]) -> None:
         for c in clones:
             if not wait_released(c["device_path"]):
-                self._log(f"{c['name']} 仍被占用，继续尝试重建", "error")
+                self._log(f"{c['name']} 仍被占用（{busy_reason(c['device_path']) or '刚刚释放'}），继续尝试重建", "error")
             r = {"ok": False}
             for _attempt in range(3):
                 r = self.d["refresh"](c, base)
@@ -1059,6 +1074,19 @@ def preview_from_library(lib: Optional[Dict[str, Any]], topo: Dict[str, Any]) ->
     out = []
     for g in lib.get("games", []):
         if not g.get("appid"):
+            # WeGame、战网、Epic 等非 Steam 游戏：合并时按文件夹整体同步，母盘还没有的就会被并入
+            if any(i["volume_id"] == base_id for i in g["instances"]):
+                continue
+            src = [i for i in g["instances"] if i["volume_id"] in clone_ids]
+            if not src:
+                continue
+            top = max(src, key=lambda i: int(i.get("size_bytes") or 0))
+            out.append({
+                "appid": "", "name": g["name"], "size_bytes": g["size_bytes"], "action": "add", "buildid": 0,
+                "kind": "folder", "platform": g.get("platform") or "",
+                "source": clone_ids[top["volume_id"]].get("owner") or top["volume_name"],
+                "owners": sorted({clone_ids[i["volume_id"]].get("owner") or i["volume_name"] for i in src}),
+            })
             continue
         base_inst = [i for i in g["instances"] if i["volume_id"] == base_id]
         b_build = max([int(i.get("buildid") or 0) for i in base_inst], default=-1)

@@ -1159,6 +1159,11 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                     if not r.get("ok"):
                         return self._send_json(r, 400)
                     store.remove_export(exp["iqn"])
+            rel = iscsi.release_device(vol.get("device_path") or vol.get("real_device") or "")
+            if not rel.get("ok"):
+                return self._send_json({"ok": False, "error": rel["error"]}, 409)
+            if rel.get("released"):
+                print(f"delete_volume: released leftover LIO backends {rel['released']}", flush=True)
             all_vols = storage.get_unified_storage(store.get_volume_roles())["volumes"]
             res = volume_ops.delete_volume(vol, all_vols)
             if res.get("ok"):

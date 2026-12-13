@@ -343,6 +343,7 @@ export interface MergeGame {
   owners: string[];
   size_bytes: number;
   kind?: "steam" | "folder";
+  platform?: string;
 }
 export interface MergeResult {
   started_at: number;

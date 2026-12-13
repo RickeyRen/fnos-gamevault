@@ -170,7 +170,7 @@ export default function BasePage({ go }: { go: (p: PageKey) => void }) {
                   共 {info.preview.length} 款，约 {fmtBytes(info.preview.reduce((s, g) => s + g.size_bytes, 0))}
                 </div>
                 {info.preview.map((g, i) => (
-                  <GameRow key={g.appid} g={g} i={i} />
+                  <GameRow key={g.appid || g.name} g={g} i={i} />
                 ))}
               </div>
             )}
@@ -575,7 +575,13 @@ function GameRow({ g, i }: { g: MergeInfo["preview"][number]; i: number }) {
   return (
     <motion.div initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 15) * 0.03 } }} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[14px] bg-fill px-3 py-2 @pmd:grid-cols-[minmax(0,1fr)_auto_auto_90px]">
       <div className="flex min-w-0 items-center gap-3">
-        <img src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`} alt="" loading="lazy" className="h-[30px] w-[80px] shrink-0 rounded-[7px] object-cover" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
+        {g.appid ? (
+          <img src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/capsule_184x69.jpg`} alt="" loading="lazy" className="h-[30px] w-[80px] shrink-0 rounded-[7px] object-cover" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
+        ) : (
+          <span className="grid h-[30px] w-[80px] shrink-0 place-items-center rounded-[7px] bg-fill-2 text-[11px] font-semibold text-label-2">
+            {g.platform || <Gamepad2 size={15} />}
+          </span>
+        )}
         <div className="min-w-0">
           <div className="truncate text-[13.5px] font-semibold">{g.name}</div>
           {/* 手机宽度：类型和来源并成一行小字 */}
