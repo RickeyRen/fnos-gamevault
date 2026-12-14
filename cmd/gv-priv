@@ -425,6 +425,15 @@ def c_ntfslabel(a):
     deny("ntfslabel 参数不在白名单")
 
 
+def c_ntfsfix(a):
+    # 只允许清「需要检查」标记：ntfsfix -d DEV（母盘体检在副本上 chkdsk 通过后用）
+    r = a[1:]
+    if len(r) == 2 and r[0] == "-d":
+        need_dev(r[1])
+        return
+    deny("ntfsfix 只允许 -d DEV")
+
+
 def c_ntfs_read(a):
     # ntfsls -f -l DEV -p PATH / ntfscat -f DEV PATH / ntfsinfo -m -f DEV / ntfs-3g.probe --readonly DEV
     devs = [x for x in a[1:] if x.startswith("/dev/")]
@@ -611,7 +620,7 @@ CHECKS = {
     "lvextend": c_lvextend, "vgchange": c_vgchange, "pvscan": c_pvscan,
     "zfs": c_zfs, "zpool": c_zpool, "dmsetup": c_dmsetup,
     "sfdisk": c_sfdisk, "fdisk": c_fdisk, "blockdev": c_blockdev, "ntfsresize": c_ntfsresize, "mkntfs": c_mkntfs,
-    "ntfslabel": c_ntfslabel, "ntfsls": c_ntfs_read, "ntfscat": c_ntfs_read, "ntfsinfo": c_ntfs_read,
+    "ntfslabel": c_ntfslabel, "ntfsfix": c_ntfsfix, "ntfsls": c_ntfs_read, "ntfscat": c_ntfs_read, "ntfsinfo": c_ntfs_read,
     "ntfs-3g.probe": c_ntfs_read, "losetup": c_losetup, "mount": c_mount, "ntfs-3g": c_ntfs3g,
     "umount": c_umount, "fstrim": c_fstrim, "du": c_du, "sync": c_fixed(()),
     "udevadm": c_udevadm, "modprobe": c_modprobe, "sysctl": c_sysctl, "ethtool": c_ethtool,

@@ -64,6 +64,42 @@ def ntfs_health(device_path: str, tag: str) -> Dict[str, Any]:
         dm_remove(name)
 
 
+def clear_dirty(device_path: str, tag: str) -> Dict[str, Any]:
+    """清掉 NTFS 的「需要检查」标记（ntfsfix -d）。只在同一份内容已经在 Windows 上 chkdsk 通过后调用；
+    盘必须没被导出、没被挂载。"""
+    part = partition_info(device_path)
+    if not part:
+        return {"ok": False, "error": "找不到 NTFS 分区"}
+    name = "gvdc_" + re.sub(r"[^A-Za-z0-9_]", "_", tag)
+    try:
+        mdev = dm_map(device_path, name, part, ro=False)
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+    try:
+        rc, out, err = run_cmd(["ntfsfix", "-d", mdev], timeout=300)
+        if rc != 0:
+            return {"ok": False, "error": (err or out).strip()[-300:] or f"ntfsfix 返回 {rc}"}
+    finally:
+        dm_remove(name)
+    h = ntfs_health(device_path, tag)
+    return {"ok": bool(h.get("ok")), "error": "" if h.get("ok") else (h.get("error") or "标记还在")}
+
+
+def unchanged_since_check(engine: str, base_full: str, copy_full: str) -> Optional[bool]:
+    """建体检副本以后母盘有没有被写过。ZFS 看副本来源快照之后写入的字节；LVM 没法判断，返回 None。"""
+    if engine != "zfs" or not copy_full:
+        return None
+    rc, origin, _ = run_cmd(["zfs", "get", "-Hp", "-o", "value", "origin", copy_full], timeout=15)
+    origin = origin.strip()
+    if rc != 0 or not origin.startswith(base_full + "@"):
+        return None
+    rc, out, _ = run_cmd(["zfs", "get", "-Hp", "-o", "value", "written@" + origin.split("@", 1)[1], base_full], timeout=15)
+    try:
+        return rc == 0 and int(out.strip()) == 0
+    except ValueError:
+        return None
+
+
 # ---------- 还原点 ----------
 def _lvs(vg: str) -> List[Dict[str, Any]]:
     rc, out, _ = run_cmd(["lvs", "--reportformat", "json", "--units", "b", "--nosuffix",

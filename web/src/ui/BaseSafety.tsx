@@ -115,7 +115,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
             </div>
           ) : (
             <div className="grid gap-2.5 text-[13px]">
-              {st === "clean" && <Result tone="green" icon={<ShieldCheck size={16} />} title="上次体检：没有发现问题" sub={c.finished_at ? fmtTime(c.finished_at) : ""} log={c.log} />}
+              {st === "clean" && <Result tone="green" icon={<ShieldCheck size={16} />} title="上次体检：没有发现问题" sub={[c.finished_at ? fmtTime(c.finished_at) : "", c.base_note || ""].filter(Boolean).join(" · ")} log={c.log} />}
               {st === "failed" && <Result tone="red" icon={<XCircle size={16} />} title="上次体检没完成" sub={c.note || c.verdict_text || ""} log={c.log} />}
               {(st === "discarded" || st === "promoted") && c.note && <Result tone={st === "promoted" ? "green" : "gray"} icon={<CheckCircle2 size={16} />} title={c.note} sub="" />}
               <div>

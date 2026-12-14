@@ -8,7 +8,7 @@
 
 在 NAS 上装一次游戏，家里每台电脑各拿到一块「自己的」游戏盘，硬盘只占一份。
 
-[![version](https://img.shields.io/badge/version-2.8.7-0a84ff)](manifest)
+[![version](https://img.shields.io/badge/version-2.8.8-0a84ff)](manifest)
 [![fnOS](https://img.shields.io/badge/飞牛-fnOS%201.2%2B-ff9f0a)](https://www.fnnas.com/)
 [![license](https://img.shields.io/badge/license-MIT-30d158)](LICENSE)
 [![python](https://img.shields.io/badge/后端-Python%20标准库-5e5ce6)](app/server)

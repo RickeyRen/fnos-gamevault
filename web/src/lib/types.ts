@@ -482,6 +482,7 @@ export interface BaseCheck {
   initiator?: string;
   exit_code?: number | null;
   verdict_text?: string;
+  base_note?: string;
   log?: string;
   note?: string;
 }

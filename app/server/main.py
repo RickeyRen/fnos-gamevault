@@ -429,10 +429,34 @@ def _check_report(token: str, stage: str, code, log: str) -> tuple:
             st["token_id"] = ""
             _check_save(st)
         else:
+            if meaning["verdict"] == "clean":
+                st["base_note"] = _check_clear_base_dirty(st)
             _check_close(st, meaning["verdict"])
     store.log_audit("base_check", st.get("base_name", ""), "ok" if meaning["verdict"] == "clean" else "warn",
                     f"母盘体检结果：{meaning['text']}（chkdsk 退出码 {code}）")
     return 200, {"ok": True}
+
+
+def _check_clear_base_dirty(st: dict) -> str:
+    """副本 chkdsk 没发现问题：母盘和副本内容一样，母盘上的「需要检查」标记（扩容、旧盘带来的）可以清掉，
+    否则合并会一直被它挡住。母盘在体检期间被改过、正在导出、正在合并时不动。"""
+    topo = merger.topology()
+    if topo.get("error") or merger.running:
+        return ""
+    base = topo["base"]
+    if base["id"] != st.get("base_id"):
+        return ""
+    h = safety.ntfs_health(base["device_path"], base["name"] + "_hc")
+    if h.get("ok") or not h.get("dirty"):
+        return ""
+    if any(e.get("volume_id") == base["id"] for e in store.list_exports()):
+        return "母盘正在导出，「需要检查」标记没清，取消导出后再体检一次"
+    if safety.unchanged_since_check(st.get("engine", ""), base.get("full_name", ""), st.get("copy_full", "")) is False:
+        return "体检期间母盘被改过，「需要检查」标记没清，请再体检一次"
+    r = safety.clear_dirty(base["device_path"], base["name"])
+    store.log_audit("base_check", base["name"], "ok" if r.get("ok") else "error",
+                    "体检通过，已清除母盘的「需要检查」标记" if r.get("ok") else f"清除母盘「需要检查」标记失败：{r.get('error')}")
+    return "已清除母盘的「需要检查」标记，可以合并了" if r.get("ok") else f"清除母盘「需要检查」标记失败：{r.get('error')}"
 
 
 def _check_promote() -> dict:

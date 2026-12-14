@@ -267,6 +267,43 @@ def format_ntfs(device_path: str, label: str = "GameVault") -> Dict[str, Any]:
     return {"ok": True, "message": f"已格式化为 NTFS（卷标 {label}）"}
 
 
+_RSYNC_ERR = re.compile(r'rsync: (?:\[\w+\] )?[^"]*"([^"]+)"[^:]*: (.+?) \((\d+)\)\s*$')
+_SKIP_REASON = {
+    36: "文件名太长：NAS（Linux）一个文件名最多 255 字节，约 85 个汉字，Windows 允许更长",
+    95: "文件被 Windows 压缩过（Compact / WOF 压缩），NAS 读不了。在那台电脑上用管理员身份运行"
+        "「compact /u /s /a /i /exe 文件夹路径」解压后再合并",
+    13: "没有权限读写",
+    5: "读盘出错（磁盘或文件系统有坏的地方），建议在那台电脑上跑一次 chkdsk",
+    84: "文件名里有 NAS 认不出的字符",
+    22: "文件名或属性 NAS 处理不了",
+    28: "母盘空间不够",
+    2: "复制时文件不见了（电脑开着、文件在变）",
+}
+
+
+def explain_rsync_skips(err: str, roots: Tuple[str, ...] = (), limit: int = 3) -> List[str]:
+    """把 rsync 退出码 23（部分文件没复制）时的报错按原因归类，每类给几个例子，方便用户自己处理。"""
+    groups: Dict[str, List[str]] = {}
+    for line in (err or "").splitlines():
+        m = _RSYNC_ERR.search(line.strip())
+        if not m:
+            continue
+        path, msg, code = m.group(1), m.group(2), int(m.group(3))
+        for r in roots:
+            if r and path.startswith(r.rstrip("/") + "/"):
+                path = path[len(r.rstrip("/")) + 1:]
+                break
+        reason = _SKIP_REASON.get(code) or msg
+        groups.setdefault(reason, [])
+        if path not in groups[reason]:
+            groups[reason].append(path)
+    out = []
+    for reason, paths in groups.items():
+        ex = "、".join(paths[:limit]) + (f" 等 {len(paths)} 个" if len(paths) > limit else "")
+        out.append(f"{reason}：{ex}")
+    return out
+
+
 def _dur(secs: float) -> str:
     secs = int(secs)
     if secs < 60:
@@ -982,8 +1019,12 @@ class MergeRunner:
                             result["added"].append({"appid": "", "name": item, "buildid": 0, "action": "folder", "source": name, "owners": [name], "size_bytes": moved, "kind": "folder"})
                             result["bytes"] += moved
                             self._log(f"{item}: 写入 {moved / 1024**3:.2f} GB，用时 {_dur(time.time() - t0)}")
-                        if rc == 23:
-                            self._log(f"{item}: 部分文件无法复制（权限或文件名问题），已跳过", "error")
+                        if rc in (23, 24):
+                            why = explain_rsync_skips(err, (src, dst))
+                            if why:
+                                self._log(f"{item}（来自 {name}）：有文件没复制进母盘，留在玩家盘上 —— " + "；".join(why), "warn")
+                            elif rc == 23:
+                                self._log(f"{item}（来自 {name}）：有文件没复制进母盘：{err.strip()[-300:]}", "warn")
 
                 self.detail = {}
                 self._set("回收母盘已删除文件的空间（TRIM）", 0.84)
