@@ -162,6 +162,14 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
+**2.8.8 提交时直接粘贴的审核说明**（500 字，2026-12-13 提交；撤回了审核中的 2.8.7，2.8.8 包含 2.8.7 的全部内容，另修母盘体检后仍提示需要体检、合并日志列出没复制的文件）：
+
+```
+功能：一份游戏共享给多台电脑。在用户选的 ZFS/LVM 精简池建母盘和玩家克隆盘，经内核 iSCSI 导出给绑定的电脑。
+权限（同 2.8.4）：服务以包用户 gamevault 运行。run-as=root 只给 cmd/main 生命周期脚本：建运行目录、装 sudo 规则，再 setpriv 降权启动。建/克隆卷、写 iSCSI configfs、挂 NTFS 经 sudo 调 cmd/gv-priv 逐条执行：不常驻，只认白名单，只碰自己建的卷（ZFS 属性 org.gamevault:managed / LVM 标签）。白名单新增：局域网直连路由加/去 congctl cubic；写 ZFS 的 zvol_use_blk_mq、l2arc_write_max（2.8.7）；ntfsfix -d 仅限自己的卷，体检通过后清母盘 NTFS 脏标记（2.8.8）。
+验证：按向导建母盘，Windows 跑连接脚本。隐私：不收集数据，只向 Steam 商店和 api.steamcmd.net 发 AppID。源码 github.com/RickeyRen/fnos-gamevault
+```
+
 **2.8.7 提交时直接粘贴的审核说明**（493 字，2026-12-13 提交；撤回了审核中的 2.8.6，2.8.7 包含 2.8.6 的全部内容，另加局域网 BBR 检测与修复、ZFS / 网卡 / Windows iSCSI 调优）：
 
 ```
