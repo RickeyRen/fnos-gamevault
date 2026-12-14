@@ -483,6 +483,7 @@ export interface BaseCheck {
   exit_code?: number | null;
   verdict_text?: string;
   base_note?: string;
+  base_unsafe?: string;
   log?: string;
   note?: string;
 }

@@ -440,8 +440,9 @@ def c_ntfs_read(a):
     if len(devs) != 1:
         deny("必须且只能指定一块盘")
     need_dev(devs[0])
-    if a[0] == "ntfs-3g.probe" and "--readonly" not in a:
-        deny("只允许只读探测")
+    # --readwrite 只探测能不能读写挂载（休眠 / 没正常卸载会被拒），实测不改盘
+    if a[0] == "ntfs-3g.probe" and not ({"--readonly", "--readwrite"} & set(a[1:])):
+        deny("ntfs-3g.probe 要带 --readonly 或 --readwrite")
 
 
 def c_losetup(a):

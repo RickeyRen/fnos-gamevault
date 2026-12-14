@@ -313,6 +313,19 @@ def _dur(secs: float) -> str:
     return f"{secs // 3600} 小时 {secs % 3600 // 60} 分"
 
 
+def mount_options(path: str) -> List[str]:
+    """/proc/mounts 里这个挂载点的选项。"""
+    try:
+        with open("/proc/mounts", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 4 and parts[1].replace("\\040", " ") == path:
+                    return parts[3].split(",")
+    except OSError:
+        pass
+    return []
+
+
 class Mounted:
     """loop + ntfs-3g 挂载的上下文管理器。"""
 
@@ -335,6 +348,14 @@ class Mounted:
             dm_remove(self.map)
             hint = "（卷标记为未正常卸载，请在 Windows 里正常断开或关机后再合并）" if "unclean" in err.lower() or "hibernat" in err.lower() else ""
             raise RuntimeError(f"{self.name}: 挂载失败 {err.strip()}{hint}")
+        # NTFS 处于不安全状态（休眠 / 快速启动 / 没正常断开）时 ntfs-3g 不报错，悄悄改成只读挂载，
+        # 要等真正写文件才报 Read-only file system。在这里就拦下，说清原因。
+        if self.rw and "ro" in mount_options(self.path):
+            self.__exit__(None, None, None)
+            why = "Windows 休眠 / 快速启动留下的" if "hibernat" in err.lower() else "上次没有正常断开（断电、强制关机或直接拔掉）留下的"
+            raise RuntimeError(f"{self.name} 的 NTFS 处于不安全状态（{why}），NAS 只能只读打开，这次不合并。"
+                               "母盘：在「母盘」页做一次体检，体检后按提示用修好的副本替换母盘；"
+                               "玩家盘：在那台电脑上连上这块盘、正常关机一次再合并")
         return self
 
     def trim(self) -> str:

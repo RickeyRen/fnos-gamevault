@@ -64,9 +64,27 @@ def ntfs_health(device_path: str, tag: str) -> Dict[str, Any]:
         dm_remove(name)
 
 
+def ntfs_rw_state(device_path: str, tag: str) -> str:
+    """NTFS 能不能读写挂载："ok" / "hibernated"（Windows 休眠、快速启动）/ "unclean"（没正常卸载，日志没回放）/ "error"。
+    ntfs-3g.probe --readwrite 只探测不写盘；不安全的盘 ntfs-3g 只能只读挂载，也不能直接清标记（会丢掉没回放的日志）。"""
+    part = partition_info(device_path)
+    if not part:
+        return "error"
+    name = "gvrw_" + re.sub(r"[^A-Za-z0-9_]", "_", tag)
+    try:
+        mdev = dm_map(device_path, name, part, ro=False)
+    except RuntimeError:
+        return "error"
+    try:
+        rc, _, _ = run_cmd(["ntfs-3g.probe", "--readwrite", mdev], timeout=60)
+    finally:
+        dm_remove(name)
+    return {0: "ok", 14: "hibernated", 15: "unclean"}.get(rc, "error")
+
+
 def clear_dirty(device_path: str, tag: str) -> Dict[str, Any]:
-    """清掉 NTFS 的「需要检查」标记（ntfsfix -d）。只在同一份内容已经在 Windows 上 chkdsk 通过后调用；
-    盘必须没被导出、没被挂载。"""
+    """清掉 NTFS 的「需要检查」标记（ntfsfix -d）。只在同一份内容已经在 Windows 上 chkdsk 通过、
+    且 ntfs_rw_state 为 ok 时调用；盘必须没被导出、没被挂载。"""
     part = partition_info(device_path)
     if not part:
         return {"ok": False, "error": "找不到 NTFS 分区"}

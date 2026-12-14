@@ -103,7 +103,7 @@ export function SafetyCard({ busy, onStarted }: { busy: boolean; onStarted: () =
             </div>
           ) : st === "fixed" ? (
             <div className="grid gap-2.5 text-[13px]">
-              <Result tone="orange" icon={<ShieldAlert size={16} />} title="体检发现并修好了错误" sub={`修在副本上，母盘还没动 · ${c.finished_at ? fmtTime(c.finished_at) : ""}`} log={c.log} />
+              <Result tone="orange" icon={<ShieldAlert size={16} />} title={c.base_unsafe ? "母盘需要换成整理好的副本" : "体检发现并修好了错误"} sub={c.base_unsafe ? c.base_note || "" : `修在副本上，母盘还没动 · ${c.finished_at ? fmtTime(c.finished_at) : ""}`} log={c.log} />
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="primary" disabled={busy || !!acting} onClick={() => setConfirm({ kind: "promote" })}>
                   用修好的副本替换母盘

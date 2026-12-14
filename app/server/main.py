@@ -431,7 +431,13 @@ def _check_report(token: str, stage: str, code, log: str) -> tuple:
         else:
             if meaning["verdict"] == "clean":
                 st["base_note"] = _check_clear_base_dirty(st)
-            _check_close(st, meaning["verdict"])
+            if st.get("base_unsafe"):
+                # 母盘日志没回放过，NAS 写不了也不能直接清标记；Windows 已经在副本上回放并检查过，留着副本让用户替换
+                st["status"] = "fixed"
+                st["token_id"] = ""
+                _check_save(st)
+            else:
+                _check_close(st, meaning["verdict"])
     store.log_audit("base_check", st.get("base_name", ""), "ok" if meaning["verdict"] == "clean" else "warn",
                     f"母盘体检结果：{meaning['text']}（chkdsk 退出码 {code}）")
     return 200, {"ok": True}
@@ -446,11 +452,16 @@ def _check_clear_base_dirty(st: dict) -> str:
     base = topo["base"]
     if base["id"] != st.get("base_id"):
         return ""
+    if any(e.get("volume_id") == base["id"] for e in store.list_exports()):
+        return "母盘正在导出，没法处理，取消导出后再体检一次"
+    rw = safety.ntfs_rw_state(base["device_path"], base["name"])
+    if rw in ("hibernated", "unclean"):
+        st["base_unsafe"] = rw
+        return ("母盘上次没有正常断开" if rw == "unclean" else "母盘处于 Windows 休眠状态") + \
+            "，NAS 只能只读打开它；副本已经在 Windows 上整理好，用它替换母盘后就能正常合并"
     h = safety.ntfs_health(base["device_path"], base["name"] + "_hc")
     if h.get("ok") or not h.get("dirty"):
         return ""
-    if any(e.get("volume_id") == base["id"] for e in store.list_exports()):
-        return "母盘正在导出，「需要检查」标记没清，取消导出后再体检一次"
     if safety.unchanged_since_check(st.get("engine", ""), base.get("full_name", ""), st.get("copy_full", "")) is False:
         return "体检期间母盘被改过，「需要检查」标记没清，请再体检一次"
     r = safety.clear_dirty(base["device_path"], base["name"])

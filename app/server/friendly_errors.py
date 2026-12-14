@@ -15,7 +15,7 @@ RULES = [
     (r"has (dependent )?(children|clones)|dependent clones|origin of snapshots", "还有别的盘依赖它，需要先处理那些盘"),
     (r"can't remove open logical volume|open count|in use|device or resource busy|target is busy|EBUSY",
      "这块盘正在被使用，先让玩家退出游戏、断开或关机，再试一次"),
-    (r"read-only file system|EROFS", "存储变成了只读，通常是空间写满或硬盘出错"),
+    (r"read-only file system|EROFS", "盘只能只读打开：多半是 NTFS 处于不安全状态（Windows 休眠 / 快速启动、没正常断开），也可能是存储写满或硬盘出错"),
     (r"input/output error|\bEIO\b|I/O error", "读写硬盘出错，可能有硬盘出了问题"),
     (r"wrong fs type|bad superblock|unknown filesystem|NTFS signature is missing", "盘里的文件系统无法识别或已损坏"),
     (r"^timeout:|timed out", "命令执行超时，NAS 可能太忙，稍等再试"),
