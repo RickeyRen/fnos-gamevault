@@ -281,6 +281,63 @@ _SKIP_REASON = {
 }
 
 
+_UNCOPYABLE = {
+    "reparse": "文件被 Windows 压缩过（CompactGUI、compact 命令等的 WOF 压缩）或是 NAS 认不出的特殊文件，NAS 读不了。"
+               "在那台电脑上用管理员身份运行「compact /u /s /a /i /exe 文件夹路径」解压后再合并",
+    "link": "是链接（快捷方式 / 目录联接 junction），NAS 不复制",
+}
+
+
+def scan_uncopyable(root: str, limit: int = 20) -> List[Tuple[str, str]]:
+    """找出 rsync 会悄悄跳过、或者读不了的文件：Windows 压缩（WOF）等 ntfs-3g 不支持的重解析点、链接、读不了的项。
+    rsync -r 遇到这些只打一句 skipping non-regular file、退出码还是 0；文件没进母盘，玩家盘一重建就丢了。"""
+    out: List[Tuple[str, str]] = []
+    stack = [root]
+    while stack and len(out) < limit:
+        d = stack.pop()
+        try:
+            it = list(os.scandir(d))
+        except OSError as e:
+            out.append((os.path.relpath(d, root), str(e.errno or "")))
+            continue
+        for e in it:
+            if len(out) >= limit:
+                break
+            rel = os.path.relpath(e.path, root)
+            try:
+                if e.is_symlink():
+                    try:
+                        os.readlink(e.path)
+                        out.append((rel, "link"))
+                    except OSError:
+                        out.append((rel, "reparse"))
+                elif e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif not e.is_file(follow_symlinks=False):
+                    out.append((rel, "reparse"))
+                else:
+                    e.stat(follow_symlinks=False)
+            except OSError as err:
+                out.append((rel, "reparse" if err.errno in (5, 95) else str(err.errno or "")))
+    return out
+
+
+def explain_uncopyable(items: List[Tuple[str, str]], limit: int = 3) -> List[str]:
+    groups: Dict[str, List[str]] = {}
+    for rel, kind in items:
+        reason = _UNCOPYABLE.get(kind) or _SKIP_REASON.get(int(kind) if kind.isdigit() else -1) or f"读不了（错误 {kind}）"
+        groups.setdefault(reason, []).append(rel)
+    return [f"{r}：" + "、".join(p[:limit]) + (f" 等 {len(p)} 个" if len(p) > limit else "") for r, p in groups.items()]
+
+
+def _unescape_rsync(s: str) -> str:
+    """rsync 在 LC_ALL=C 下把非 ASCII 字节写成 \\#ooo（八进制），还原成 UTF-8。"""
+    if "\\#" not in s:
+        return s
+    b = re.sub(rb"\\#([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), s.encode("utf-8", "surrogateescape"))
+    return b.decode("utf-8", "replace")
+
+
 def explain_rsync_skips(err: str, roots: Tuple[str, ...] = (), limit: int = 3) -> List[str]:
     """把 rsync 退出码 23（部分文件没复制）时的报错按原因归类，每类给几个例子，方便用户自己处理。"""
     groups: Dict[str, List[str]] = {}
@@ -288,7 +345,7 @@ def explain_rsync_skips(err: str, roots: Tuple[str, ...] = (), limit: int = 3) -
         m = _RSYNC_ERR.search(line.strip())
         if not m:
             continue
-        path, msg, code = m.group(1), m.group(2), int(m.group(3))
+        path, msg, code = _unescape_rsync(m.group(1)), m.group(2), int(m.group(3))
         for r in roots:
             if r and path.startswith(r.rstrip("/") + "/"):
                 path = path[len(r.rstrip("/")) + 1:]
@@ -924,6 +981,7 @@ class MergeRunner:
                 bm = Mounted(base["device_path"], "base", rw=True).__enter__()
                 mounts.append(bm)
                 sources: Dict[str, str] = {}
+                keep_players: set = set()  # 有文件没能进母盘的玩家：这次不重建 TA 的盘，否则这些文件会丢
                 live_names = {c.get("owner") or c["name"] for c in live}
                 if importing:
                     for name, path in import_roots.items():
@@ -979,6 +1037,12 @@ class MergeRunner:
                     if not inside(p["dir"], os.path.dirname(p["dir"])) or (os.path.lexists(dst_dir) and not inside(dst_dir, common)):
                         self._log(f"跳过 {p['name']}：游戏目录是符号链接或不在 Steam 库里", "warn")
                         continue
+                    bad = scan_uncopyable(p["dir"])
+                    if bad:
+                        keep_players.add(p["source"])
+                        self._log(f"跳过 {p['name']}（来自 {p['source']}）：里面有 NAS 复制不了的文件，并进去会缺文件 —— "
+                                  + "；".join(explain_uncopyable(bad)), "warn")
+                        continue
                     os.makedirs(dst_dir, exist_ok=True)
                     t0 = time.time()
 
@@ -990,7 +1054,8 @@ class MergeRunner:
                     rc, _, err = self._rsync_live(["rsync", "-rt", "--delete", "--inplace", p["dir"].rstrip("/") + "/", dst_dir + "/"],
                                                   12 * 3600, _steam_bytes)
                     if rc not in (0, 24):
-                        raise RuntimeError(f"复制 {p['name']} 失败: {err.strip()[-300:]}")
+                        why = explain_rsync_skips(err, (p["dir"], dst_dir)) if rc == 23 else []
+                        raise RuntimeError(f"复制 {p['name']}（来自 {p['source']}）失败：" + ("；".join(why) if why else err.strip()[-300:]))
                     secs = max(1.0, time.time() - t0)
                     self._log(f"{p['name']} 完成：{p['size_bytes'] / 1024**3:.1f} GB，用时 {_dur(secs)}，平均 {p['size_bytes'] / secs / 1024**2:.0f} MB/s"
                               f"（{i + 1}/{len(plan)}）")
@@ -1017,6 +1082,10 @@ class MergeRunner:
                             self._log(f"{item}（来自 {name}）：电脑开着，里面的文件 2 小时内还在变，这次先不同步")
                             continue
                         fidx += 1
+                        bad = scan_uncopyable(src) if os.path.isdir(src) else []
+                        if bad:
+                            keep_players.add(name)
+                            self._log(f"{item}（来自 {name}）：有文件 NAS 复制不了，其余照常同步 —— " + "；".join(explain_uncopyable(bad)), "warn")
                         self.detail.update({"index": fidx, "item": item, "item_bytes": 0, "item_done": 0, "item_pct": 0})
                         p0 = 0.66 + 0.18 * (fidx - 1) / max(1, len(folders))
                         self._set(f"同步其他文件夹 {item}（来自 {name}）", p0)
@@ -1040,12 +1109,10 @@ class MergeRunner:
                             result["added"].append({"appid": "", "name": item, "buildid": 0, "action": "folder", "source": name, "owners": [name], "size_bytes": moved, "kind": "folder"})
                             result["bytes"] += moved
                             self._log(f"{item}: 写入 {moved / 1024**3:.2f} GB，用时 {_dur(time.time() - t0)}")
-                        if rc in (23, 24):
+                        if rc == 23:
+                            keep_players.add(name)
                             why = explain_rsync_skips(err, (src, dst))
-                            if why:
-                                self._log(f"{item}（来自 {name}）：有文件没复制进母盘，留在玩家盘上 —— " + "；".join(why), "warn")
-                            elif rc == 23:
-                                self._log(f"{item}（来自 {name}）：有文件没复制进母盘：{err.strip()[-300:]}", "warn")
+                            self._log(f"{item}（来自 {name}）：有文件没复制进母盘 —— " + ("；".join(why) if why else err.strip()[-300:]), "warn")
 
                 self.detail = {}
                 self._set("回收母盘已删除文件的空间（TRIM）", 0.84)
@@ -1061,6 +1128,13 @@ class MergeRunner:
 
             if copied_ok:
                 rebuild = offline
+                kept = [c for c in offline if (c.get("owner") or c["name"]) in keep_players] if not importing else []
+                if kept:
+                    rebuild = [c for c in offline if c not in kept]
+                    who = "、".join(c.get("owner") or c["name"] for c in kept)
+                    result.setdefault("kept", []).extend(c.get("owner") or c["name"] for c in kept)
+                    self._log(f"{who} 的盘这次不重建：上面列出的文件没能进母盘，重建会把它们弄丢。"
+                              f"按提示处理好之后，下次合并就会正常重建（到时才能看到别人新装的游戏）", "warn")
                 if importing:
                     busy = self.online_clients({"base": base, "clones": clones})
                     if busy:
