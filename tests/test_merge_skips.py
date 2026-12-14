@@ -55,6 +55,14 @@ def test_pool_space_problem():
     assert "存储池剩余空间不够" in safety.pool_space_problem(110 * g, 100 * g)
 
 
+def test_ci_child():
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "WeGameApps"))
+        assert m.ci_child(d, "wegameapps") == "WeGameApps"
+        assert m.ci_child(d, "WeGameApps") == "WeGameApps"
+        assert m.ci_child(d, "Other") == "Other"
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

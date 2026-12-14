@@ -322,6 +322,18 @@ def scan_uncopyable(root: str, limit: int = 20) -> List[Tuple[str, str]]:
     return out
 
 
+def ci_child(parent: str, name: str) -> str:
+    """parent 里和 name 只差大小写的已有项（Windows 不分大小写，ntfs-3g 分：不对齐会在母盘里建出两个同名文件夹）。"""
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return name
+    if name in names:
+        return name
+    low = name.casefold()
+    return next((n for n in names if n.casefold() == low), name)
+
+
 def sync_bytes(src: str, dst: str) -> int:
     """rsync -u 大概要写多少字节：目标里没有、或者比源旧的文件（只读元数据，不读内容）。"""
     def need(s: str, t: str) -> int:
@@ -1061,7 +1073,7 @@ class MergeRunner:
                     self.detail.update({"index": i + 1, "item": p["name"], "item_bytes": p["size_bytes"], "item_done": 0, "item_pct": 0, "done_bytes": done})
                     self._set(f"并入 {p['name']}（来自 {p['source']}，{p['size_bytes'] / 1024**3:.1f} GB）", 0.06 + 0.6 * done / total)
                     common = os.path.join(base_lib, "steamapps", "common")
-                    dst_dir = os.path.join(common, p["installdir"])
+                    dst_dir = os.path.join(common, ci_child(common, p["installdir"]))
                     if not inside(p["dir"], os.path.dirname(p["dir"])) or (os.path.lexists(dst_dir) and not inside(dst_dir, common)):
                         self._log(f"跳过 {p['name']}：游戏目录是符号链接或不在 Steam 库里", "warn")
                         continue
@@ -1103,7 +1115,7 @@ class MergeRunner:
                 for idx, (name, root) in enumerate(names):
                     for item in top_level_items(root):
                         src = os.path.join(root, item)
-                        dst = os.path.join(bm.path, item)
+                        dst = os.path.join(bm.path, ci_child(bm.path, item))
                         if not inside(src, root) or (os.path.lexists(dst) and not inside(dst, bm.path)):
                             continue
                         if name in live_names and recently_modified(src, 2 * 3600):
