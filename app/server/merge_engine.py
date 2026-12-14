@@ -807,7 +807,8 @@ class MergeRunner:
         if info.offline:
             self._log("这次连不上 Steam 组件信息接口（api.steamcmd.net），只按缓存和内置名单处理", "warn")
 
-    def _merge_workshop(self, base_lib: str, sources: Dict[str, str], live_names: set, result: Dict[str, Any]) -> None:
+    def _merge_workshop(self, base_lib: str, sources: Dict[str, str], live_names: set, result: Dict[str, Any],
+                        keep: Optional[set] = None) -> None:
         """把各玩家盘上的 Steam 创意工坊物品并进母盘（只处理母盘里有的游戏，同一物品取最新）。"""
         base_apps = set(read_manifests(base_lib))
         todo: List[Tuple[str, str, str, Dict[str, Any], List[str]]] = []  # (来源, 库, appid, 源记录, 物品)
@@ -846,10 +847,20 @@ class MergeRunner:
                 self.detail.update({"index": n, "item": f"创意工坊 {appid}/{item}", "item_bytes": size, "item_done": 0, "item_pct": 0})
                 self.step = f"同步创意工坊物品 {item}（游戏 {appid}，来自 {name}）"
                 self.progress = 0.66 + 0.04 * n / total
+                bad = scan_uncopyable(src)
+                if bad:
+                    if keep is not None:
+                        keep.add(name)
+                    self._log(f"创意工坊物品 {item}（游戏 {appid}，来自 {name}）有 NAS 复制不了的文件，这次不并 —— "
+                              + "；".join(explain_uncopyable(bad)), "warn")
+                    continue
                 os.makedirs(dst, exist_ok=True)
                 rc, _, err = run_cmd(["rsync", "-rt", "--delete", "--inplace", src + "/", dst + "/"], timeout=6 * 3600)
                 if rc not in (0, 24):
-                    self._log(f"创意工坊物品 {item}（游戏 {appid}）复制失败，跳过：{err.strip()[-200:]}", "error")
+                    if keep is not None:
+                        keep.add(name)
+                    why = explain_rsync_skips(err, (src, dst)) if rc == 23 else []
+                    self._log(f"创意工坊物品 {item}（游戏 {appid}）复制失败，跳过：" + ("；".join(why) if why else err.strip()[-200:]), "error")
                     continue
                 done_items.append(item)
                 merged.append((appid, item, size))
@@ -1105,7 +1116,7 @@ class MergeRunner:
                     result["bytes"] += p["size_bytes"]
 
                 self._clean_depots(base_lib)
-                self._merge_workshop(base_lib, sources, live_names, result)
+                self._merge_workshop(base_lib, sources, live_names, result, keep_players)
 
                 # 非 Steam：盘根目录的其他文件夹，只增不删，同名文件取较新的（rsync -u）
                 names = list(sources.items())
