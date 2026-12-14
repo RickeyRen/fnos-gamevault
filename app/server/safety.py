@@ -118,6 +118,36 @@ def unchanged_since_check(engine: str, base_full: str, copy_full: str) -> Option
         return None
 
 
+def pool_free_bytes(vol: Dict[str, Any]) -> Optional[int]:
+    """母盘所在存储池实际还能写多少（稀疏卷的 NTFS 剩余空间可能比池子剩的多）。拿不到时返回 None。"""
+    eng, full = vol.get("engine"), vol.get("full_name", "")
+    if eng == "zfs":
+        rc, out, _ = run_cmd(["zfs", "get", "-Hp", "-o", "value", "available", full], timeout=15)
+        try:
+            return int(out.strip()) if rc == 0 else None
+        except ValueError:
+            return None
+    if eng == "lvm-thin" and "/" in full:
+        vg, lv = full.split("/", 1)
+        lvs = {x.get("lv_name"): x for x in _lvs(vg)}
+        rc, out, _ = run_cmd(["lvs", "--noheadings", "-o", "pool_lv", full], timeout=15)
+        pool = lvs.get(out.strip()) if rc == 0 else None
+        try:
+            size = int(pool["lv_size"])
+            return int(size * (1 - float(pool.get("data_percent") or 0) / 100))
+        except (TypeError, ValueError, KeyError):
+            return None
+    return None
+
+
+def pool_space_problem(free: Optional[int], need: int, reserve: int = 20 * 1024 ** 3) -> str:
+    """合并要写 need 字节：还原点会留住被覆盖的旧数据，新写入的都要占池子空间；再留一点余量，池子写满会把母盘写坏。"""
+    if free is None or free >= need + reserve:
+        return ""
+    return (f"存储池剩余空间不够：这次要写约 {need / 1024 ** 3:.0f} GB，存储池实际只剩 {free / 1024 ** 3:.0f} GB"
+            f"（还要留 {reserve / 1024 ** 3:.0f} GB 余量）。池子写满会把母盘写坏，所以这次不合并。清理不玩的游戏、删掉旧的还原点，或者给存储池扩容")
+
+
 # ---------- 还原点 ----------
 def _lvs(vg: str) -> List[Dict[str, Any]]:
     rc, out, _ = run_cmd(["lvs", "--reportformat", "json", "--units", "b", "--nosuffix",

@@ -37,6 +37,24 @@ def test_unescape_and_explain():
     assert len(ex) == 2 and "g/w.dll、g/v.dll" in ex[0], ex
 
 
+def test_sync_bytes_counts_only_new_or_newer():
+    with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as dst:
+        for n, size in (("same", 10), ("newer", 20), ("missing", 30)):
+            open(os.path.join(src, n), "w").write("x" * size)
+        open(os.path.join(dst, "same"), "w").write("x" * 10)
+        open(os.path.join(dst, "newer"), "w").write("x" * 5)
+        os.utime(os.path.join(dst, "newer"), (1, 1))
+        assert m.sync_bytes(src, dst) == 50
+
+
+def test_pool_space_problem():
+    import safety
+    g = 1024 ** 3
+    assert safety.pool_space_problem(None, 100 * g) == ""
+    assert safety.pool_space_problem(200 * g, 100 * g) == ""
+    assert "存储池剩余空间不够" in safety.pool_space_problem(110 * g, 100 * g)
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

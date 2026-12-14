@@ -322,6 +322,30 @@ def scan_uncopyable(root: str, limit: int = 20) -> List[Tuple[str, str]]:
     return out
 
 
+def sync_bytes(src: str, dst: str) -> int:
+    """rsync -u 大概要写多少字节：目标里没有、或者比源旧的文件（只读元数据，不读内容）。"""
+    def need(s: str, t: str) -> int:
+        try:
+            a = os.lstat(s)
+        except OSError:
+            return 0
+        try:
+            b = os.lstat(t)
+            if int(b.st_mtime) >= int(a.st_mtime):
+                return 0
+        except OSError:
+            pass
+        return a.st_size
+    if not os.path.isdir(src):
+        return need(src, dst)
+    total = 0
+    for d, _, fs in os.walk(src):
+        rel = os.path.relpath(d, src)
+        for f in fs:
+            total += need(os.path.join(d, f), os.path.normpath(os.path.join(dst, rel, f)))
+    return total
+
+
 def explain_uncopyable(items: List[Tuple[str, str]], limit: int = 3) -> List[str]:
     groups: Dict[str, List[str]] = {}
     for rel, kind in items:
@@ -1025,6 +1049,10 @@ class MergeRunner:
                 st = shutil.disk_usage(bm.path)
                 if st.free < total * 1.05:
                     raise RuntimeError(f"母盘剩余空间不足：需要 {total / 1024**3:.0f} GB，只剩 {st.free / 1024**3:.0f} GB")
+                # 母盘是稀疏卷：NTFS 里的剩余空间可能比存储池实际剩的多，池子先写满会把母盘写坏
+                why = safety.pool_space_problem(safety.pool_free_bytes(base), total if plan else 0)
+                if why:
+                    raise RuntimeError(why)
 
                 done = 0
                 self.detail = {"phase": "steam", "count": len(plan), "index": 0, "done_bytes": 0, "total_bytes": total if plan else 0,
@@ -1082,6 +1110,12 @@ class MergeRunner:
                             self._log(f"{item}（来自 {name}）：电脑开着，里面的文件 2 小时内还在变，这次先不同步")
                             continue
                         fidx += 1
+                        need = sync_bytes(src, dst)
+                        why = safety.pool_space_problem(safety.pool_free_bytes(base), need)
+                        if why:
+                            keep_players.add(name)
+                            self._log(f"{item}（来自 {name}）这次先不同步：{why}", "warn")
+                            continue
                         bad = scan_uncopyable(src) if os.path.isdir(src) else []
                         if bad:
                             keep_players.add(name)
