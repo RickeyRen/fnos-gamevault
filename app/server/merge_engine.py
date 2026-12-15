@@ -95,7 +95,10 @@ def dm_map(dev: str, name: str, part: Dict[str, Any], ro: bool) -> str:
     args = ["dmsetup", "create", name] + (["--readonly"] if ro else []) + ["--table", table]
     rc, _, err = run_cmd(args, timeout=15)
     if rc != 0:
-        raise RuntimeError(f"dmsetup create {name} 失败: {err.strip()}")
+        why = busy_reason(dev) if "busy" in err.lower() else ""
+        raise RuntimeError(f"dmsetup create {name} 失败: {err.strip()}" + (f"（这块盘{why}）" if why else
+                           "（盘被别的程序独占着：常见是飞牛自带的 iSCSI 服务也导出了这块盘，先在飞牛的 iSCSI 设置里删掉指向它的目标）"
+                           if "busy" in err.lower() else ""))
     run_cmd(["udevadm", "settle", "-t", "10"], timeout=15)
     return f"/dev/mapper/{name}"
 
@@ -141,6 +144,9 @@ def busy_reason(device_path: str) -> str:
         h = os.path.join(d, "holders")
         if os.path.isdir(h) and os.listdir(h):
             return "被 " + "、".join(sorted(os.listdir(h))) + " 套着"
+    loops = loops_on(real)
+    if loops:
+        return "被 " + "、".join(os.path.basename(x) for x in loops) + " 套着（游戏库扫描时留下的只读映射）"
     nums = set(_dev_numbers(name))
     try:
         with open("/proc/self/mountinfo", encoding="utf-8") as f:
@@ -160,6 +166,28 @@ def busy_reason(device_path: str) -> str:
     return ""
 
 
+def loops_on(device_path: str) -> List[str]:
+    """套在这块盘上的 loop 设备。游戏库扫描用只读 loop 看盘，losetup 超时、进程被杀时会留下来；
+    loop 不算 holders，也不算挂载，但一直开着盘：ZFS 删不掉旧克隆盘（dataset is busy），合并重建就一直失败。"""
+    real = os.path.realpath(device_path)
+    out = []
+    for bf in glob.glob("/sys/block/loop*/loop/backing_file"):
+        try:
+            with open(bf, encoding="utf-8") as f:
+                p = f.read().strip()
+        except OSError:
+            continue
+        if p and (p == real or p == device_path or os.path.realpath(p) == real):
+            out.append("/dev/" + bf.split("/")[3])
+    return sorted(out)
+
+
+def release_loops(device_path: str) -> None:
+    """放掉套在这块盘上的 loop（只读、GameVault 扫描用的）。还有人开着时内核会改成用完自动放掉。"""
+    for lp in loops_on(device_path):
+        run_cmd(["losetup", "-d", lp], timeout=15)
+
+
 def device_busy(device_path: str) -> bool:
     return bool(busy_reason(device_path))
 
@@ -169,10 +197,15 @@ def wait_released(device_path: str, timeout: float = 30) -> bool:
     或飞牛自带 iSCSI 建过的）不会自己消失，先放掉它们，免得每次合并都报「被占用」。"""
     end = time.time() + timeout
     swept = False
+    loops_swept = False
     while True:
         why = busy_reason(device_path)
         if not why:
             return True
+        if not loops_swept and "游戏库扫描" in why:
+            loops_swept = True
+            release_loops(device_path)
+            continue
         if not swept and why.startswith("还是 iSCSI 后端"):
             swept = True
             try:
@@ -994,8 +1027,19 @@ class MergeRunner:
         copied_ok = False
         try:
             self._set(f"准备：母盘 {base['name']}，" + (f"从 {len(import_roots)} 个目录导入" if importing else f"{len(clones)} 块玩家盘"), 0.02)
-            for e in saved_exports:
-                self.d["unexport"](e["iqn"])
+            for e in list(saved_exports):
+                r = self.d["unexport"](e["iqn"]) or {}
+                if r.get("ok") is False:
+                    # 没断开的盘还被 iSCSI 独占着：母盘不能合并；玩家盘按「电脑开着」处理，读快照、不重建
+                    saved_exports.remove(e)
+                    if e["volume_id"] == base["id"]:
+                        raise RuntimeError(f"暂停导出母盘 {e['name']} 失败，这次不合并：{r.get('error')}")
+                    c = next((x for x in offline if x["id"] == e["volume_id"]), None)
+                    if c:
+                        offline.remove(c)
+                        live.append(c)
+                    self._log(f"暂停导出 {e['name']} 失败，这块盘这次只读快照、不重建：{r.get('error')}", "warn")
+                    continue
                 self._log(f"已暂停导出 {e['name']}")
                 if e["volume_id"] in kick:
                     kicked_at = time.time()  # 从真正断开那一刻算

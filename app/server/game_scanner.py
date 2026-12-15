@@ -7,6 +7,7 @@ and detects multi-platform PC games via `ntfsls`, then detaches the loop device 
 Safe to run while Windows players are actively connected over iSCSI.
 """
 
+import glob
 import json
 import os
 import re
@@ -15,6 +16,43 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import priv
 from storage_engine import run_cmd
+
+
+def _loops_at(dev_path: str, offset: int) -> List[str]:
+    real = os.path.realpath(dev_path)
+    out = []
+    for d in glob.glob("/sys/block/loop*/loop"):
+        try:
+            with open(os.path.join(d, "backing_file"), encoding="utf-8") as f:
+                bf = f.read().strip()
+            with open(os.path.join(d, "offset"), encoding="utf-8") as f:
+                off = int(f.read().strip() or 0)
+        except (OSError, ValueError):
+            continue
+        if off == offset and bf and os.path.realpath(bf) == real:
+            out.append("/dev/" + d.split("/")[3])
+    return out
+
+
+def _detach_loop(loop_dev: str) -> None:
+    """loop 留着会一直开着游戏盘（ZFS 删不掉旧克隆盘，合并重建一直失败），所以失败要重试。"""
+    for _ in range(5):
+        rc, _, _ = run_cmd(["losetup", "-d", loop_dev], timeout=15)
+        if rc == 0 or not os.path.exists(f"/sys/block/{os.path.basename(loop_dev)}/loop"):
+            return
+        time.sleep(1)
+
+
+def _attach_loop(dev_path: str, offset: int) -> Tuple[str, str]:
+    """只读 loop 看盘，返回 (loop 设备, 错误)。NAS 很忙时 losetup 可能超时，但 loop 其实已经建好了：放掉它。"""
+    before = set(_loops_at(dev_path, offset))
+    rc, out, err = run_cmd(["losetup", "-f", "--show", "-r", "-o", str(offset), dev_path], timeout=30)
+    if rc == 0 and out.strip():
+        return out.strip(), ""
+    for lp in set(_loops_at(dev_path, offset)) - before:
+        _detach_loop(lp)
+    return "", err.strip() or "losetup 失败"
+
 
 
 KNOWN_NON_STEAM_DIRS: List[Tuple[str, str, str]] = [
@@ -274,13 +312,12 @@ def scan_volume_games(volume: Dict[str, Any], custom: Optional[Dict[str, Any]] =
         result["scan_error"] = "未检测到有效 NTFS 数据分区（可能是未初始化的新卷）"
         return result
 
-    rc, loop_out, err = run_cmd(["losetup", "-f", "--show", "-r", "-o", str(offset), dev_path], timeout=10)
-    if rc != 0 or not loop_out.strip():
+    loop_dev, err = _attach_loop(dev_path, offset)
+    if not loop_dev:
         result["scan_status"] = "error"
-        result["scan_error"] = err.strip() or "losetup failed"
+        result["scan_error"] = err
         return result
 
-    loop_dev = loop_out.strip()
     sizer = _Sizer(loop_dev, volume["name"])
     try:
         root_entries = _ntfsls(loop_dev, "/")
@@ -417,7 +454,7 @@ def scan_volume_games(volume: Dict[str, Any], custom: Optional[Dict[str, Any]] =
         games.sort(key=lambda g: g["size_bytes"], reverse=True)
         result["games"] = games
     finally:
-        run_cmd(["losetup", "-d", loop_dev], timeout=8)
+        _detach_loop(loop_dev)
 
     return result
 
@@ -597,10 +634,9 @@ def browse_volume(volume: Dict[str, Any], path: str) -> Dict[str, Any]:
     offset = _find_ntfs_partition_offset(dev_path)
     if offset is None:
         return {"ok": False, "error": "这块盘还没有 NTFS 分区"}
-    rc, loop_out, err = run_cmd(["losetup", "-f", "--show", "-r", "-o", str(offset), dev_path], timeout=10)
-    if rc != 0 or not loop_out.strip():
-        return {"ok": False, "error": err.strip() or "losetup 失败"}
-    loop_dev = loop_out.strip()
+    loop_dev, err = _attach_loop(dev_path, offset)
+    if not loop_dev:
+        return {"ok": False, "error": err}
     try:
         entries = _ntfsls(loop_dev, path)
         dirs = sorted([n for n, z in entries if z == 0 and not n.startswith(("$", "."))], key=str.lower)
@@ -614,4 +650,4 @@ def browse_volume(volume: Dict[str, Any], path: str) -> Dict[str, Any]:
             out.append({"name": n, "platform": plat, "game": game})
         return {"ok": True, "path": path, "dirs": out, "truncated": len(dirs) > 300}
     finally:
-        run_cmd(["losetup", "-d", loop_dev], timeout=8)
+        _detach_loop(loop_dev)

@@ -619,6 +619,15 @@ def _pending_view(topo: dict) -> list:
 
 def _merge_followups(sch: dict) -> None:
     """当天已经合并过之后：把待更新的玩家盘补上。电脑关了的直接补；常开且空闲 30 分钟以上的，短暂断开后补。"""
+    # 补更新连着失败两次就等明天：每次都是完整一轮合并（还原点、TRIM），失败原因不变时一夜重试十几次只是白耗盘
+    fails = 0
+    for m in store.list_merges(5):
+        if not str(m.get("reason", "")).startswith(("补更新", "更新常开")) or m.get("status") == "ok" \
+                or time.time() - int(m.get("started_at") or 0) > 6 * 3600:
+            break
+        fails += 1
+    if fails >= 2:
+        return
     topo = merger.topology()
     pend = _pending_view(topo)
     if not pend:
