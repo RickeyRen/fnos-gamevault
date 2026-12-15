@@ -162,6 +162,13 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
+**2.9.0 提交时直接粘贴的审核说明**（482 字，2026-12-15 提交，平台 x86 & ARM；撤回了审核中的 2.8.9，2.9.0 包含它的全部内容）：
+
+```
+权限（同 2.8.8，2.9.0 无新增）：服务以包用户 gamevault 运行。run-as=root 只给 cmd/main 生命周期脚本：建运行目录、装 sudo 规则，再 setpriv 降权启动。建卷、写 iSCSI configfs、挂 NTFS 经 sudo 调 cmd/gv-priv 逐条执行：不常驻，只认白名单，只碰自己建的卷（ZFS 属性 / LVM 标签）。2.9.0 新增 ARM 支持：纯 Python 标准库，无架构相关二进制，已在飞牛 ARM 1.2.1011 上验证建母盘、iSCSI 导出、合并；没装飞牛 iSCSI 服务时由 GameVault 建 LIO 的 iscsi 目录（已在白名单内）。另含撤回的 2.8.9：合并前检查读不了的文件防丢失、按存储池剩余空间检查。
+验证：按向导建母盘，Windows 跑连接脚本，玩家盘装游戏后在「合并」页合并。隐私：不收集数据，只向 Steam 商店和 api.steamcmd.net 发 AppID。源码 github.com/RickeyRen/fnos-gamevault
+```
+
 **2.8.9 提交时直接粘贴的审核说明**（409 字，2026-12-15 提交；2.8.8 已上架，2.8.9 只改合并逻辑，无新增权限）：
 
 ```
