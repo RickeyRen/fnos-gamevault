@@ -50,6 +50,7 @@ def capabilities() -> Dict[str, Any]:
         # 模块加载后 iscsi 目录要 mkdir 一次才出现；x86 飞牛靠自带的 iSCSI 应用代劳，
         # ARM 飞牛没有这个应用，只看目录在不在会把「iSCSI 导出」误判成不可用
         run_cmd(["modprobe", "iscsi_target_mod"], timeout=10)
+        run_cmd(["modprobe", "target_core_iblock"], timeout=10)
         try:
             priv.makedirs("/sys/kernel/config/target/iscsi")
         except OSError:

@@ -261,6 +261,15 @@ class IscsiManager:
         iqn = self.iqn_for(name)
         bs = self._backstore_name(name)
         hba = os.path.join(CONFIGFS_CORE, "iblock_90")
+        if not os.path.isdir(hba):
+            # 建 iblock HBA 要 target_core_iblock 模块；飞牛自带 iSCSI 服务没装 / 没开过时它不会被加载，
+            # 内核对 mkdir iblock_90 只回 EINVAL（Invalid argument）
+            run_cmd(["modprobe", "target_core_iblock"], timeout=15)
+            try:
+                priv.makedirs(hba)
+            except OSError as e:
+                return {"ok": False, "error": f"内核的 iSCSI 块设备后端（target_core_iblock）用不了：{e}。"
+                                              "可以先在飞牛里打开一次自带的 iSCSI 服务（会加载这个模块），再回来连接"}
         bdir = os.path.join(hba, bs)
         tdir = os.path.join(CONFIGFS_ISCSI, iqn, "tpgt_1")
         try:
