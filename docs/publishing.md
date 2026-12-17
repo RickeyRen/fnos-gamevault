@@ -162,6 +162,13 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
+**2.9.2 提交时直接粘贴的审核说明**（446 字，2026-12-16 提交，平台 x86 & ARM；2.9.1 已于 2026-12-16 17:43 上架）：
+
+```
+权限（同 2.8.8，2.9.2 无新增）：服务以包用户 gamevault 运行。run-as=root 只给 cmd/main 生命周期脚本：建运行目录、装 sudo 规则，再 setpriv 降权启动。建卷、写 iSCSI configfs、挂 NTFS 经 sudo 调 cmd/gv-priv 逐条执行：不常驻，只认白名单，只碰自己建的卷（ZFS 属性 / LVM 标签）。2.9.2 修复没开过飞牛自带 iSCSI 服务的机器上电脑配对失败（configfs iblock_90 报 Invalid argument）：建 iSCSI 块设备后端前先 modprobe target_core_iblock（该模块已在白名单）。
+验证：按向导建母盘，Windows 跑连接脚本，玩家盘装游戏后在「合并」页合并。隐私：不收集数据，只向 Steam 商店和 api.steamcmd.net 发 AppID。源码 github.com/RickeyRen/fnos-gamevault
+```
+
 **2.9.1 提交时直接粘贴的审核说明**（437 字，2026-12-15 提交，平台 x86 & ARM；撤回了审核中的 2.9.0，2.9.1 包含它的全部内容）：
 
 ```
