@@ -13,6 +13,7 @@ import type { BenchItem } from "../lib/types";
 import { Badge, Bar, Button, Card, CardTitle, Empty, LiveDot, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
+import { PerfTestCard } from "../ui/PerfTest";
 
 export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const { overview: o, live } = useData();
@@ -76,6 +77,8 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
           color="#30d158"
         />
       </div>
+
+      <PerfTestCard />
 
       {cacheSrc && (
         <Card>

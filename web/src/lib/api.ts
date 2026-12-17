@@ -1,4 +1,4 @@
-import type { AuditItem, CustomGames, BenchItem, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SafetyInfo, SystemInfo, Tuning } from "./types";
+import type { AuditItem, CustomGames, BenchItem, PerfStatus, Blueprint, FsList, Library, MergeInfo, Metrics, Overview, SafetyInfo, SystemInfo, Tuning } from "./types";
 
 /** 会话过期 / 未登录：通知 AuthGate 回到登录页 */
 export const AUTH_EVENT = "gv-auth-required";
@@ -44,6 +44,8 @@ export const api = {
   mergeSchedule: (b: { enabled: boolean; hour: number; update_idle?: boolean }) => post<ActionResult>("api/merge/schedule", b),
   mergeUpdatePlayer: (volume_id: string) => post<ActionResult>("api/merge/update-player", { volume_id }),
   runBench: (b: { device_path: string; engine: string }) => post<ActionResult>("api/benchmark/run", b),
+  perftest: () => req<PerfStatus>("api/perftest"),
+  perftestDelete: (id: string) => post<ActionResult>("api/perftest/delete", { id }),
 
   authStatus: () => req<{ configured: boolean; authed: boolean; gateway?: boolean; password_set?: boolean }>("api/auth/status"),
   authSetup: (password: string) => post<ActionResult>("api/auth/setup", { password }),
@@ -74,7 +76,7 @@ export const api = {
   checkDiscard: () => post<ActionResult>("api/check/discard"),
   checkPromote: () => post<ActionResult>("api/check/promote"),
   /** 母盘体检脚本 / 修复 Steam 下载脚本（不针对某块盘） */
-  toolScriptUrl: (mode: "check" | "steamfix", portal = "") => `api/client/script?mode=${mode}&portal=${encodeURIComponent(portal)}`,
+  toolScriptUrl: (mode: "check" | "steamfix" | "perftest", portal = "") => `api/client/script?mode=${mode}&portal=${encodeURIComponent(portal)}`,
   clientScriptUrl: (b: { volume_id: string; portal?: string; mcs?: number; clean?: boolean; pair?: boolean; mode?: "disconnect" }) =>
     `api/client/script?volume_id=${encodeURIComponent(b.volume_id)}&portal=${encodeURIComponent(b.portal ?? "")}&mcs=${b.mcs ?? 1}&clean=${b.clean ? 1 : 0}` +
     `${b.pair ? "&pair=1" : ""}${b.mode ? `&mode=${b.mode}` : ""}`,

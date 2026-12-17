@@ -624,3 +624,411 @@ def safe_filename(player: str, suffix: str = "") -> str:
     # 只留字母（含中文）、数字、_ 和 -：批处理里 ' & % ^ 之类的字符会出问题
     name = re.sub(r"[^\w-]", "_", player or "player").strip("_")[:32] or "player"
     return f"GameVault-{name}{'-' + suffix if suffix else ''}.cmd"
+
+
+# ---------------------------------------------------------------- 性能测试
+# 只读：直接读游戏盘上的游戏文件（不碰空白区域：ZFS 上没写过的地方读出来是 0、不经过硬盘，会把成绩虚抬）。
+# 不经过 Windows 缓存（FILE_FLAG_NO_BUFFERING），每次读单独计时。
+PERF_CS = r'''
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public class GvStat {
+    public double Mbs; public double Iops; public double P50; public double P90; public double P99; public double Max; public double Avg;
+    public int Over50; public int Over100; public long Ops; public double BytesMb; public double Secs;
+}
+
+public static class GvBench {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadFile(SafeFileHandle h, IntPtr buf, int n, out int read, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFilePointerEx(SafeFileHandle h, long dist, out long newPos, uint method);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool VirtualFree(IntPtr addr, UIntPtr size, uint type);
+
+    const long ALIGN = 4096;
+    public static string[] Files = new string[0];
+    public static long[] Sizes = new long[0];
+    static long[] cum = new long[0];
+    static long total;
+    static int[] seqIdx = new int[0];
+    static long[] seqDone = new long[0];
+    static int seqNext;
+    static long hotNext;
+    public static string LastError = "";
+
+    public static int Collect(string root, long minBytes, int maxFiles, int maxSeconds) {
+        var files = new List<string>();
+        var sizes = new List<long>();
+        var sw = Stopwatch.StartNew();
+        var stack = new Stack<DirectoryInfo>();
+        stack.Push(new DirectoryInfo(root));
+        int seen = 0;
+        while (stack.Count > 0 && files.Count < maxFiles && sw.Elapsed.TotalSeconds < maxSeconds && seen < 400000) {
+            DirectoryInfo d = stack.Pop();
+            FileSystemInfo[] items;
+            try { items = d.GetFileSystemInfos(); } catch { continue; }
+            foreach (FileSystemInfo it in items) {
+                seen++;
+                FileAttributes a = it.Attributes;
+                if ((a & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) continue;
+                if ((a & FileAttributes.Directory) != 0) {
+                    if (it.Name.StartsWith("$") || it.Name == "System Volume Information") continue;
+                    stack.Push((DirectoryInfo)it);
+                    continue;
+                }
+                // 压缩 / 稀疏 / 加密的文件读起来不走正常路径，跳过（Windows 压缩过的文件是 ReparsePoint，上面已跳过）
+                if ((a & (FileAttributes.Compressed | FileAttributes.SparseFile | FileAttributes.Encrypted)) != 0) continue;
+                FileInfo fi = (FileInfo)it;
+                if (fi.Length >= minBytes) {
+                    files.Add(fi.FullName);
+                    sizes.Add(fi.Length);
+                    if (files.Count >= maxFiles) break;
+                }
+            }
+        }
+        Files = files.ToArray();
+        Sizes = sizes.ToArray();
+        cum = new long[Sizes.Length];
+        total = 0;
+        for (int i = 0; i < Sizes.Length; i++) { total += Sizes[i]; cum[i] = total; }
+        // 顺序读用的文件：大文件打乱顺序，每次测都读到不同的游戏（多半不在 NAS 缓存里）
+        var big = new List<int>();
+        for (int i = 0; i < Sizes.Length; i++) if (Sizes[i] >= 256L * 1048576) big.Add(i);
+        if (big.Count < 8) { big.Clear(); for (int i = 0; i < Sizes.Length; i++) big.Add(i); }
+        var rnd = new Random();
+        for (int i = big.Count - 1; i > 0; i--) { int j = rnd.Next(i + 1); int t = big[i]; big[i] = big[j]; big[j] = t; }
+        seqIdx = big.ToArray();
+        return Files.Length;
+    }
+
+    public static double TotalGb() { return total / 1073741824.0; }
+
+    static SafeFileHandle Open(string path) {
+        // 共享读写删：Steam 开着也能测；只申请读权限
+        SafeFileHandle h = CreateFileW("\\\\?\\" + path, 0x80000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero);
+        if (h.IsInvalid) { LastError = path + " 打不开（" + Marshal.GetLastWin32Error() + "）"; h.Dispose(); return null; }
+        return h;
+    }
+
+    static bool ReadAt(SafeFileHandle h, long off, IntPtr buf, int n, out int got) {
+        long np;
+        got = 0;
+        if (!SetFilePointerEx(h, off, out np, 0)) return false;
+        return ReadFile(h, buf, n, out got, IntPtr.Zero);
+    }
+
+    class Acc { public List<float> L = new List<float>(); public long Bytes; }
+
+    delegate void Work(Acc acc, double stopAt, Stopwatch sw, int tid);
+
+    static GvStat Run(int threads, double secs, Work w) {
+        var accs = new Acc[threads];
+        var ts = new Thread[threads];
+        var sw = Stopwatch.StartNew();
+        for (int i = 0; i < threads; i++) {
+            int tid = i;
+            accs[tid] = new Acc();
+            ts[tid] = new Thread(() => { try { w(accs[tid], secs, sw, tid); } catch (Exception e) { LastError = e.Message; } });
+            ts[tid].IsBackground = true;
+            ts[tid].Start();
+        }
+        foreach (Thread t in ts) t.Join();
+        double el = sw.Elapsed.TotalSeconds;
+        var all = new List<float>();
+        long bytes = 0;
+        foreach (Acc a in accs) { all.AddRange(a.L); bytes += a.Bytes; }
+        return Stats(all, bytes, el);
+    }
+
+    static GvStat Stats(List<float> l, long bytes, double secs) {
+        var st = new GvStat();
+        st.Ops = l.Count; st.Secs = secs; st.BytesMb = bytes / 1048576.0;
+        if (secs > 0) { st.Mbs = st.BytesMb / secs; st.Iops = l.Count / secs; }
+        if (l.Count == 0) return st;
+        l.Sort();
+        double sum = 0;
+        foreach (float x in l) { sum += x; if (x > 50) st.Over50++; if (x > 100) st.Over100++; }
+        st.Avg = sum / l.Count;
+        st.P50 = l[(int)(l.Count * 0.5)];
+        st.P90 = l[Math.Min(l.Count - 1, (int)(l.Count * 0.9))];
+        st.P99 = l[Math.Min(l.Count - 1, (int)(l.Count * 0.99))];
+        st.Max = l[l.Count - 1];
+        return st;
+    }
+
+    // 顺序读：每个线程整文件从头读到尾，读完换下一个
+    public static GvStat Seq(int threads, int bs, double secs) {
+        seqNext = -1;
+        seqDone = new long[seqIdx.Length];
+        return Run(threads, secs, (acc, stopAt, sw, tid) => {
+            IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)bs, 0x3000, 0x04);
+            try {
+                while (sw.Elapsed.TotalSeconds < stopAt) {
+                    int k = Interlocked.Increment(ref seqNext);
+                    if (k >= seqIdx.Length) break;
+                    using (SafeFileHandle h = Open(Files[seqIdx[k]])) {
+                        if (h == null) continue;
+                        long off = 0;
+                        while (sw.Elapsed.TotalSeconds < stopAt) {
+                            int got;
+                            double t0 = sw.Elapsed.TotalMilliseconds;
+                            if (!ReadAt(h, off, buf, bs, out got)) { LastError = "读取失败（" + Marshal.GetLastWin32Error() + "）"; break; }
+                            acc.L.Add((float)(sw.Elapsed.TotalMilliseconds - t0));
+                            if (got <= 0) break;
+                            acc.Bytes += got; off += got; seqDone[k] = off;
+                            if (got < bs) break;
+                        }
+                    }
+                }
+            } finally { VirtualFree(buf, UIntPtr.Zero, 0x8000); }
+        });
+    }
+
+    // 重读：顺序读刚读过的前 limit 字节（这时数据在 NAS 内存缓存里），反复读
+    public static GvStat Hot(int threads, int bs, double secs, long limit) {
+        var segF = new List<int>(); var segO = new List<long>();
+        long have = 0;
+        for (int k = 0; k < seqIdx.Length && have < limit; k++) {
+            for (long o = 0; o + bs <= seqDone[k] && have < limit; o += bs) { segF.Add(seqIdx[k]); segO.Add(o); have += bs; }
+        }
+        if (segF.Count == 0) return new GvStat();
+        hotNext = -1;
+        int n = segF.Count;
+        return Run(threads, secs, (acc, stopAt, sw, tid) => {
+            IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)bs, 0x3000, 0x04);
+            var hs = new Dictionary<int, SafeFileHandle>();
+            try {
+                while (sw.Elapsed.TotalSeconds < stopAt) {
+                    int i = (int)(Interlocked.Increment(ref hotNext) % n);
+                    SafeFileHandle h;
+                    if (!hs.TryGetValue(segF[i], out h)) { h = Open(Files[segF[i]]); if (h == null) break; hs[segF[i]] = h; }
+                    int got;
+                    double t0 = sw.Elapsed.TotalMilliseconds;
+                    if (!ReadAt(h, segO[i], buf, bs, out got) || got <= 0) break;
+                    acc.L.Add((float)(sw.Elapsed.TotalMilliseconds - t0));
+                    acc.Bytes += got;
+                }
+            } finally {
+                foreach (SafeFileHandle h in hs.Values) h.Dispose();
+                VirtualFree(buf, UIntPtr.Zero, 0x8000);
+            }
+        });
+    }
+
+    // 随机读：按文件大小加权随机挑文件、随机挑 4 KB 对齐的位置
+    public static GvStat Rand(int threads, int bs, double secs, int seed) {
+        if (total <= 0) return new GvStat();
+        return Run(threads, secs, (acc, stopAt, sw, tid) => {
+            var rnd = new Random(seed + tid * 7919);
+            IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)bs, 0x3000, 0x04);
+            var hs = new Dictionary<int, SafeFileHandle>();
+            try {
+                while (sw.Elapsed.TotalSeconds < stopAt) {
+                    long x = (long)(rnd.NextDouble() * total);
+                    int idx = Array.BinarySearch(cum, x);
+                    idx = idx < 0 ? ~idx : idx + 1;
+                    if (idx >= Sizes.Length) idx = Sizes.Length - 1;
+                    long slots = (Sizes[idx] - bs) / ALIGN;
+                    if (slots <= 0) continue;
+                    long off = (long)(rnd.NextDouble() * slots) * ALIGN;
+                    SafeFileHandle h;
+                    if (!hs.TryGetValue(idx, out h)) {
+                        if (hs.Count >= 400) { foreach (SafeFileHandle c in hs.Values) c.Dispose(); hs.Clear(); }
+                        h = Open(Files[idx]);
+                        if (h == null) continue;
+                        hs[idx] = h;
+                    }
+                    int got;
+                    double t0 = sw.Elapsed.TotalMilliseconds;
+                    if (!ReadAt(h, off, buf, bs, out got)) { LastError = "读取失败（" + Marshal.GetLastWin32Error() + "）"; break; }
+                    acc.L.Add((float)(sw.Elapsed.TotalMilliseconds - t0));
+                    acc.Bytes += got;
+                }
+            } finally {
+                foreach (SafeFileHandle h in hs.Values) h.Dispose();
+                VirtualFree(buf, UIntPtr.Zero, 0x8000);
+            }
+        });
+    }
+
+    // 纯网络：从 NAS 下载一段数据，前 0.5 秒（TCP 慢启动）不计
+    public static GvStat Http(string url, double secs) {
+        var st = new GvStat();
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.Proxy = null; req.Timeout = 15000; req.ReadWriteTimeout = 15000;
+        using (WebResponse resp = req.GetResponse())
+        using (Stream s = resp.GetResponseStream()) {
+            byte[] buf = new byte[1 << 20];
+            long got = 0, warmBytes = 0;
+            double warmT = 0;
+            var sw = Stopwatch.StartNew();
+            int n;
+            while ((n = s.Read(buf, 0, buf.Length)) > 0) {
+                got += n;
+                double t = sw.Elapsed.TotalSeconds;
+                if (warmT == 0 && t >= 0.5) { warmT = t; warmBytes = got; }
+                if (t >= secs) break;
+            }
+            double el = sw.Elapsed.TotalSeconds;
+            req.Abort();
+            st.Secs = el; st.BytesMb = got / 1048576.0;
+            st.Mbs = warmT > 0 && el > warmT ? (got - warmBytes) / 1048576.0 / (el - warmT) : st.BytesMb / Math.Max(0.1, el);
+        }
+        return st;
+    }
+
+    // 网络往返延迟：连 NAS 网页端口的 TCP 握手时间
+    public static GvStat Rtt(string ip, int port, int count) {
+        var l = new List<float>();
+        for (int i = 0; i < count; i++) {
+            using (var c = new TcpClient()) {
+                var sw = Stopwatch.StartNew();
+                try {
+                    IAsyncResult ar = c.BeginConnect(ip, port, null, null);
+                    if (ar.AsyncWaitHandle.WaitOne(2000)) { c.EndConnect(ar); l.Add((float)sw.Elapsed.TotalMilliseconds); }
+                } catch { }
+            }
+            Thread.Sleep(30);
+        }
+        return Stats(l, 0, 0);
+    }
+}
+'''
+
+PERF_BODY = r"""
+$ErrorActionPreference = "Stop"
+function Say($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Cyan }
+function Warn($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Yellow }
+function Fail($m) { Write-Host ("[GameVault] " + $m) -ForegroundColor Red; exit 1 }
+[Net.WebRequest]::DefaultWebProxy = New-Object Net.WebProxy
+$RunId = ""
+function Post($obj) {
+    $b = $obj | ConvertTo-Json -Compress -Depth 6
+    try { return Invoke-RestMethod -Uri $ReportUrl -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 60 -UseBasicParsing }
+    catch {
+        $msg = "$($_.ErrorDetails.Message)"
+        try { $msg = ($msg | ConvertFrom-Json).error } catch {}
+        if (-not $msg) { $msg = $_.Exception.Message }
+        throw $msg
+    }
+}
+function Phase($name) { $null = Post @{ token = $Token; stage = "phase"; run_id = $RunId; phase = $name } }
+function S($st) {
+    @{ mbs = [math]::Round($st.Mbs, 1); iops = [math]::Round($st.Iops); p50 = [math]::Round($st.P50, 3); p90 = [math]::Round($st.P90, 3)
+       p99 = [math]::Round($st.P99, 3); max = [math]::Round($st.Max, 1); avg = [math]::Round($st.Avg, 3); over50 = $st.Over50
+       over100 = $st.Over100; ops = $st.Ops; bytes_mb = [math]::Round($st.BytesMb); secs = [math]::Round($st.Secs, 1) }
+}
+
+# 1. 找这台电脑连着的 GameVault 游戏盘
+$cands = @()
+foreach ($s in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object { $_.TargetNodeAddress -like "${IqnPrefix}:*" -and $_.IsConnected })) {
+    $disk = $s | Get-Disk -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $disk) { continue }
+    $part = Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object { "$($_.DriveLetter)" -match "[A-Z]" } | Sort-Object Size -Descending | Select-Object -First 1
+    if (-not $part) { continue }
+    $conn = $s | Get-IscsiConnection -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cands += [pscustomobject]@{ Iqn = $s.TargetNodeAddress; Letter = "$($part.DriveLetter)"; NasIp = $conn.TargetAddress; Size = $part.Size }
+}
+if ($cands.Count -eq 0) { Fail "这台电脑没有连着 GameVault 的游戏盘：先运行这台电脑的连接脚本，再来测" }
+$d = $cands | Sort-Object Size -Descending | Select-Object -First 1
+$NasIp = $d.NasIp; $L = $d.Letter
+if ($ReportUrl -match "^http://([^/:]+):(\d+)/") { $Port = [int]$Matches[2]; $ReportUrl = $ReportUrl.Replace("//$($Matches[1]):", "//${NasIp}:") } else { $Port = 18868 }
+Say "测试游戏盘 ${L}:（NAS $NasIp）。大约 1 分钟，只读不写。测试期间先别玩游戏、暂停 Steam 下载，结果更准"
+
+# 2. 这台电脑的情况
+$client = @{ name = $env:COMPUTERNAME; letter = $L }
+try {
+    $client.cpu = "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)".Trim()
+    $client.ram_gb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+    $client.os = "$((Get-CimInstance Win32_OperatingSystem).Caption)"
+} catch {}
+try {
+    $rt = @(Find-NetRoute -RemoteIPAddress $NasIp -ErrorAction Stop)
+    $route = $rt | Where-Object { $_.CimClass.CimClassName -eq "MSFT_NetRoute" } | Select-Object -First 1
+    $addr = $rt | Where-Object { $_.CimClass.CimClassName -eq "MSFT_NetIPAddress" } | Select-Object -First 1
+    $ad = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop
+    $client.nic = "$($ad.InterfaceDescription)"
+    $client.link_mbps = [int]([double]$ad.ReceiveLinkSpeed / 1000000)
+    $client.wifi = ("$($ad.PhysicalMediaType)" -match "802\.11") -or ("$($ad.NdisPhysicalMedium)" -eq "9")
+    $client.routed = ("$($route.NextHop)" -ne "0.0.0.0" -and "$($route.NextHop)" -ne "")
+    $client.local_ip = "$($addr.IPAddress)"
+} catch {}
+try {
+    $cls = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E97B-E325-11CE-BFC1-08002BE10318}"
+    foreach ($k in @(Get-ChildItem $cls -ErrorAction SilentlyContinue)) {
+        if ((Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).DriverDesc -notmatch "iSCSI Initiator") { continue }
+        $v = (Get-ItemProperty (Join-Path $k.PSPath "Parameters") -ErrorAction SilentlyContinue).MaxTransferLength
+        if ($v) { $client.max_transfer = [int64]$v; break }
+    }
+} catch {}
+
+Add-Type -TypeDefinition $Cs -Language CSharp
+Say "正在列出盘上的游戏文件"
+$n = [GvBench]::Collect("${L}:\", 16MB, 30000, 25)
+$client.files = $n
+if ($n -lt 4) { Fail "${L}: 上没找到够大的游戏文件（至少要有几个 16 MB 以上的文件），装几个游戏后再测" }
+Say ("找到 {0} 个游戏文件，共 {1:N0} GB" -f $n, [GvBench]::TotalGb())
+
+try {
+    $r = Post @{ token = $Token; stage = "start"; iqn = $d.Iqn; nas_ip = $NasIp; client = $client }
+} catch { Fail "NAS 不接受这次测试：$_" }
+$RunId = $r.run_id
+$res = @{}
+try {
+    $res.rtt = S ([GvBench]::Rtt($NasIp, $Port, 20))
+    Say ("[1/5] 网络延迟 {0:N2} ms；测网络带宽" -f $res.rtt.p50)
+    Phase "net"
+    $res.net = S ([GvBench]::Http("http://${NasIp}:$Port/api/perftest/stream?token=$Token&run=$RunId&secs=8", 6))
+    Say ("      网络 {0:N0} MB/s" -f $res.net.mbs)
+    Say "[2/5] 顺序读（第一次读的游戏数据）"
+    Phase "seq"
+    $res.seq = S ([GvBench]::Seq(4, 1MB, 10))
+    Say ("      {0:N0} MB/s" -f $res.seq.mbs)
+    Say "[3/5] 重读（数据已在 NAS 缓存里）"
+    Phase "hot"
+    $res.hot = S ([GvBench]::Hot(4, 1MB, 6, 512MB))
+    Say ("      {0:N0} MB/s" -f $res.hot.mbs)
+    Say "[4/5] 4 KB 随机读延迟"
+    Phase "rand4k"
+    $res.rand4k = S ([GvBench]::Rand(1, 4096, 8, (Get-Random)))
+    Say ("      每次读 {0:N2} ms（中位），最慢 1% 要 {1:N1} ms" -f $res.rand4k.p50, $res.rand4k.p99)
+    Say "[5/5] 边玩边加载（64 KB 随机读 × 8）"
+    Phase "rand64k"
+    $res.rand64k = S ([GvBench]::Rand(8, 65536, 8, (Get-Random)))
+    Say ("      {0:N0} MB/s" -f $res.rand64k.mbs)
+    if ($res.seq.ops -eq 0) { throw "游戏盘读不出数据：$([GvBench]::LastError)" }
+} catch {
+    $err = "$_"
+    try { $null = Post @{ token = $Token; stage = "error"; run_id = $RunId; error = $err } } catch {}
+    Fail "测试没完成：$err"
+}
+$out = Post @{ token = $Token; stage = "done"; run_id = $RunId; results = $res }
+Write-Host ""
+Write-Host ("[GameVault] 结果：{0}" -f $out.label) -ForegroundColor Green
+Write-Host ("[GameVault] {0}" -f $out.headline) -ForegroundColor Green
+foreach ($t in @($out.tips)) { if ($t) { Write-Host ("  · " + $t) -ForegroundColor Yellow } }
+Write-Host "[GameVault] 完整报告（瓶颈分析、哪些游戏可能会卡）在 GameVault 网页的「性能」页" -ForegroundColor Cyan
+"""
+
+
+def build_perftest(report_url: str, token: str, iqn_prefix: str) -> str:
+    """游戏盘性能测试：在玩家电脑上只读测速，结果交给 NAS 分析瓶颈。"""
+    head = "\n".join([
+        f"$ReportUrl = {_ps_str(report_url)}",
+        f"$Token = {_ps_str(token)}",
+        f"$IqnPrefix = {_ps_str(iqn_prefix)}",
+        f"$Cs = {_ps_str(PERF_CS)}",
+    ])
+    return _wrap(head + "\n" + PERF_BODY)

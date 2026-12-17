@@ -9,6 +9,7 @@
 """
 
 import json
+import re
 import time
 import urllib.request
 from typing import Any, Callable, Dict, Iterable, Optional
@@ -25,6 +26,20 @@ def _get_json(url: str) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "GameVault"})
     with urllib.request.urlopen(req, timeout=12) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+_SSD_RE = re.compile(r"\bSSDs?\b|固态|固態", re.I)
+
+
+def ssd_need(req: Any) -> str:
+    """商店的配置要求里提到固态硬盘：最低配置就要求的是 required，只在推荐配置里的是 recommended。"""
+    if not isinstance(req, dict):
+        return ""
+    if _SSD_RE.search(str(req.get("minimum") or "")):
+        return "required"
+    if _SSD_RE.search(str(req.get("recommended") or "")):
+        return "recommended"
+    return ""
 
 
 class Covers:
@@ -51,7 +66,7 @@ class Covers:
             setattr(self, f"offline_{kind}", True)
 
     def _store_fresh(self, r: Dict[str, Any]) -> bool:
-        if not r.get("ts") or "genres" not in r:  # 老缓存只有封面，没有类型和简介：重查一次
+        if not r.get("ts") or "genres" not in r or "ssd" not in r:  # 老缓存缺类型简介 / 固态要求：重查一次
             return False
         return time.time() - r["ts"] < (TTL_OK if r.get("url") else TTL_MISS)
 
@@ -71,6 +86,7 @@ class Covers:
             "url": (data.get("header_image") or "").split("?", 1)[0] or None,
             "genres": [g.get("description") for g in data.get("genres") or [] if g.get("description")][:3],
             "blurb": (data.get("short_description") or "")[:200],
+            "ssd": ssd_need(data.get("pc_requirements")),
         })
         self.dirty = True
 
@@ -125,7 +141,7 @@ def attach(lib: Optional[Dict[str, Any]], covers: Covers) -> bool:
     """
     changed = False
     for g in (lib or {}).get("games", []) or []:
-        before = json.dumps({k: g.get(k) for k in ("cover", "genres", "blurb", "latest_build", "update_available", "last_played")}, sort_keys=True)
+        before = json.dumps({k: g.get(k) for k in ("cover", "genres", "blurb", "ssd", "latest_build", "update_available", "last_played")}, sort_keys=True)
         insts = g.get("instances") or []
         lp = max(insts, key=lambda x: x.get("last_played") or 0, default=None)
         g["last_played"] = (lp or {}).get("last_played") or 0
@@ -133,6 +149,8 @@ def attach(lib: Optional[Dict[str, Any]], covers: Covers) -> bool:
         r = covers.rec(str(g.get("appid") or ""))
         if r.get("url"):
             g["cover"] = r["url"]
+        if r.get("ssd") is not None:
+            g["ssd"] = r.get("ssd") or ""
         if r.get("genres") is not None:
             g["genres"] = r.get("genres") or []
             g["blurb"] = r.get("blurb") or ""
@@ -144,6 +162,6 @@ def attach(lib: Optional[Dict[str, Any]], covers: Covers) -> bool:
             ref = base or [x for x in insts if x.get("buildid")]
             # 母盘（没有母盘时任一块盘）的版本都不是最新：Steam 上有更新
             g["update_available"] = bool(ref) and all(x["buildid"] != latest for x in ref)
-        after = json.dumps({k: g.get(k) for k in ("cover", "genres", "blurb", "latest_build", "update_available", "last_played")}, sort_keys=True)
+        after = json.dumps({k: g.get(k) for k in ("cover", "genres", "blurb", "ssd", "latest_build", "update_available", "last_played")}, sort_keys=True)
         changed = changed or before != after
     return changed

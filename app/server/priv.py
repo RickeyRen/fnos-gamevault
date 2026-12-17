@@ -23,7 +23,7 @@ def local_ok(args: List[str]) -> bool:
     a0, a1 = args[0], (args[1] if len(args) > 1 else "")
     if a0 == "ip" and "change" in args:  # 改路由要 root
         return False
-    return (a0 in _LOCAL or (a0 == "zfs" and a1 in ("list", "get")) or (a0 == "zpool" and a1 == "list")
+    return (a0 in _LOCAL or (a0 == "zfs" and a1 in ("list", "get")) or (a0 == "zpool" and a1 in ("list", "status"))
             or (a0 == "sysctl" and a1 == "-n") or (a0 == "ethtool" and a1 == "-g")
             or (a0 == "systemctl" and a1 == "is-active"))
 

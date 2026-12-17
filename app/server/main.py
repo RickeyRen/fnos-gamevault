@@ -23,6 +23,7 @@ if SERVER_DIR not in sys.path:
 
 from auth import Auth
 from benchmark import BenchmarkRunner
+from perf_test import PerfTest
 import client_script
 import safety
 import priv
@@ -79,7 +80,22 @@ metrics = MetricsCollector(storage, history_len=180)
 orchestrator = CloneOrchestrator(storage, iscsi)
 bench = BenchmarkRunner(store)
 auth = Auth(store, DATA_DIR)
-PUBLIC_API = {"/api/pair", "/api/check/pair", "/api/check/report", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
+PUBLIC_API = {"/api/pair", "/api/check/pair", "/api/check/report", "/api/perftest/report", "/api/perftest/stream", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
+
+def _perf_resolve(iqn: str):
+    iqn = (iqn or "").strip().lower()
+    st = storage.get_unified_storage(store.get_volume_roles())
+    return next((v for v in st["volumes"] if iscsi.iqn_for(v["name"]).lower() == iqn), None)
+
+
+def _perf_games(volume_id: str) -> list:
+    lib = store.get_scan_cache("library") or {}
+    return [g for g in lib.get("games", []) or [] if any(i.get("volume_id") == volume_id for i in g.get("instances") or [])]
+
+
+perf = PerfTest(store.get_setting, store.set_setting, _perf_resolve, _perf_games, lambda: _nas_ips(),
+                lambda *a: store.log_audit(*a))
+
 
 def _vol_device(engine: str, full_name: str) -> str:
     return f"/dev/zvol/{full_name}" if engine == "zfs" else f"/dev/{full_name}"
@@ -924,6 +940,32 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             pnic = (m.get("primary_nic") or {}).get("iface", "")
             return self._send_json(iscsi.get_tuning_state(pnic))
 
+        if path == "/api/perftest":
+            return self._send_json(perf.status())
+
+        if path == "/api/perftest/stream":  # 公开接口：测速脚本测网络带宽，凭测速码 + 进行中的测试编号
+            token, rid = (qs.get("token") or [""])[0], (qs.get("run") or [""])[0]
+            if not perf.stream_ok(token, rid):
+                return self._send_json({"ok": False, "error": "这次测试已失效"}, 403)
+            try:
+                secs = min(12.0, max(1.0, float((qs.get("secs") or ["6"])[0])))
+            except ValueError:
+                secs = 6.0
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            chunk = bytes(4 * 1024 * 1024)
+            end = time.time() + secs
+            try:
+                while time.time() < end:
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            return
+
         if path == "/api/benchmarks":
             return self._send_json({
                 "running": bench.running,
@@ -978,7 +1020,7 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                                "running": run_cmd(["systemctl", "is-active", "iscsimgr_service"], timeout=5)[1].strip() == "active"},
             })
 
-        if path == "/api/client/script" and (qs.get("mode") or [""])[0] in ("check", "steamfix"):
+        if path == "/api/client/script" and (qs.get("mode") or [""])[0] in ("check", "steamfix", "perftest"):
             mode = qs["mode"][0]
             ips = [x["ip"] for x in _nas_ips()]
             portal = (qs.get("portal") or [""])[0] or _best_portal()
@@ -989,6 +1031,10 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                 if data is None:
                     return self._send_json({"ok": False, "error": "现在没有进行中的母盘体检，先在「母盘」页点「开始体检」"}, 409)
                 fname = "GameVault-母盘体检.cmd"
+            elif mode == "perftest":
+                data = client_script.build_perftest(report_url=f"http://{portal}:{PORT}/api/perftest/report",
+                                                    token=perf.new_token(), iqn_prefix=iscsi.IQN_PREFIX).encode("utf-8")
+                fname = "GameVault-性能测试.cmd"
             else:
                 data = client_script.build_steamfix().encode("utf-8")
                 fname = "GameVault-修复Steam下载.cmd"
@@ -999,7 +1045,7 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
-            store.log_audit("client_script", mode, "ok", "下载母盘体检脚本" if mode == "check" else "下载修复 Steam 下载脚本")
+            store.log_audit("client_script", mode, "ok", {"check": "下载母盘体检脚本", "perftest": "下载性能测试脚本"}.get(mode, "下载修复 Steam 下载脚本"))
             return
 
         if path == "/api/client/script":
@@ -1134,6 +1180,25 @@ class GameVaultHandler(BaseHTTPRequestHandler):
             if res.get("ok"):
                 auth._clear_attempts("check:" + self._ip())
             return self._send_json(res, code)
+
+        if path == "/api/perftest/report":  # 公开接口：测速脚本按阶段回报，凭测速码
+            token, stage, rid = str(body.get("token", "")), str(body.get("stage", "")), str(body.get("run_id", ""))
+            if stage == "start":
+                if not auth._take_attempt("perf:" + self._ip()):
+                    return self._send_json({"ok": False, "error": "尝试次数太多，请 5 分钟后再试"}, 429)
+                code, res = perf.start(token, str(body.get("iqn", "")), str(body.get("nas_ip", "")), body.get("client") or {})
+                if res.get("ok"):
+                    auth._clear_attempts("perf:" + self._ip())
+            elif stage == "phase":
+                code, res = perf.phase(token, rid, str(body.get("phase", "")))
+            elif stage in ("done", "error"):
+                code, res = perf.done(token, rid, body.get("results") or {}, str(body.get("error", "")) if stage == "error" else "")
+            else:
+                code, res = 400, {"ok": False, "error": "未知阶段"}
+            return self._send_json(res, code)
+
+        if path == "/api/perftest/delete":
+            return self._send_json({"ok": perf.delete(str(body.get("id", "")))})
 
         if path == "/api/check/start":
             return self._send_json(_check_start())

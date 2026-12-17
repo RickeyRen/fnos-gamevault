@@ -494,3 +494,62 @@ export interface SafetyInfo {
   check: BaseCheck;
   busy: boolean;
 }
+
+export interface PerfStat {
+  mbs?: number;
+  iops?: number;
+  p50?: number;
+  p90?: number;
+  p99?: number;
+  max?: number;
+  over100?: number;
+  ops?: number;
+}
+export interface PerfBottleneck {
+  key: string;
+  severity: "main" | "minor" | "note";
+  title: string;
+  detail: string;
+  fix: string;
+}
+export interface PerfPhaseNas {
+  cpu_pct?: number;
+  cpu_max_core?: number;
+  data_util_max?: number | null;
+  nic_tx_mbs?: number | null;
+  arc_hit_pct?: number | null;
+  vol_lat_ms?: number | null;
+  other_read_mbs?: number;
+}
+export interface PerfResult {
+  id: string;
+  created_at: number;
+  player: string;
+  volume_name: string;
+  engine: string;
+  nas_link_mbps: number;
+  client: { name: string; cpu: string; ram_gb: number; os: string; nic: string; link_mbps: number; wifi: boolean; routed: boolean; letter: string; files: number };
+  disks: { name: string; role: string; media: string }[];
+  results: Partial<Record<"net" | "rtt" | "seq" | "hot" | "rand4k" | "rand64k", PerfStat>>;
+  nas: Partial<Record<"net" | "seq" | "hot" | "rand4k" | "rand64k", PerfPhaseNas>>;
+  diagnosis: {
+    tier: string;
+    label: string;
+    hot_tier: string;
+    hot_label: string;
+    headline: string;
+    bottlenecks: PerfBottleneck[];
+    load_10gb_cold: string;
+    load_10gb_hot: string;
+    categories: { key: string; title: string; examples: string; ok: boolean; verdict: string }[];
+    library: { name: string; appid: string; why: string; ok: boolean; verdict: string }[];
+    library_more: number;
+    line_mbs: number;
+  };
+}
+export interface PerfStatus {
+  running: boolean;
+  phase: string;
+  player: string;
+  results: PerfResult[];
+}
