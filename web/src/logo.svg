@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- GameVault 图标，按「MAX 图标系统 v2」：浅色底 + 两块错位的圆角矩形（母盘 / 玩家盘）+ 重叠区 + 白色手柄符号 -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6F9FE"/>
+      <stop offset="1" stop-color="#DDE7F6"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="230.4"/></clipPath>
+    <clipPath id="backClip"><rect x="267" y="172" width="640" height="460" rx="92"/></clipPath>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#0A84FF" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#ground)"/>
+    <!-- 后层：母盘 -->
+    <rect x="267" y="172" width="640" height="460" rx="92" fill="#64D2FF" filter="url(#sh)"/>
+    <!-- 前层：玩家盘 -->
+    <rect x="117" y="392" width="640" height="460" rx="92" fill="#0A84FF" filter="url(#sh)"/>
+    <!-- 重叠区 = 前层 ∩ 后层 -->
+    <rect x="117" y="392" width="640" height="460" rx="92" fill="#0050D8" clip-path="url(#backClip)"/>
+    <!-- 白色符号：方向键（两条胶囊条）+ 两个按键（圆点） -->
+    <g fill="#FFFFFF">
+      <rect x="213" y="714" width="176" height="56" rx="28"/>
+      <rect x="273" y="654" width="56" height="176" rx="28"/>
+      <circle cx="570" cy="702" r="46"/>
+      <circle cx="660" cy="782" r="46"/>
+    </g>
+  </g>
+</svg>

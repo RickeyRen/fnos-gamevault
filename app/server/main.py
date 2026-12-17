@@ -1547,6 +1547,13 @@ _storage_notes: list = []
 GATEWAY_PREFIX = "/app/gamevault"
 
 
+def _quiet_handle_error(self, request, client_address) -> None:
+    """对方直接断开（测速脚本测往返延迟时连上就关、浏览器关页面）不算错误，不往日志里刷整段堆栈。"""
+    if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError)):
+        return
+    socketserver.BaseServer.handle_error(self, request, client_address)
+
+
 class GatewayHandler(GameVaultHandler):
     """飞牛统一网关：用户在飞牛桌面打开应用时，请求走 http://<飞牛地址>/app/gamevault/...，
     飞牛校验登录后原样（带前缀）转发到 ${TRIM_APPDEST}/app.sock，并附上 X-Trim-Isadmin 等头。
@@ -1586,6 +1593,7 @@ class GatewayHandler(GameVaultHandler):
 
 
 class GatewayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    handle_error = _quiet_handle_error
     daemon_threads = True
 
     def get_request(self):
@@ -1654,6 +1662,7 @@ def main() -> None:
 
     server = ThreadingHTTPServer(("0.0.0.0", PORT), GameVaultHandler)
     server.daemon_threads = True
+    server.handle_error = _quiet_handle_error.__get__(server)
     gateway = _start_gateway()
 
     def _shutdown(signum, _frame):

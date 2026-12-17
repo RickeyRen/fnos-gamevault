@@ -32,6 +32,8 @@ import LogsPage from "./pages/Logs";
 import SystemPage from "./pages/System";
 import SetupPage from "./pages/Setup";
 import { setupState } from "./lib/setup";
+// 直接打包进页面：单独加载的图片在后端重启那几秒失败后不会自己重试，会一直显示破图
+import logo from "./logo.svg?inline";
 
 export type PageKey = "setup" | "overview" | "volumes" | "base" | "library" | "connect" | "performance" | "disks" | "logs" | "system";
 
@@ -112,7 +114,7 @@ export default function App() {
   const sidebar = (
     <nav className="scroll flex h-full flex-col gap-1 overflow-y-auto p-3 [@media(max-height:680px)]:gap-0.5">
       <div className="mb-4 flex items-center gap-2.5 px-2 pt-1 [@media(max-height:680px)]:mb-2">
-        <img src="./icon.svg" alt="" className="h-9 w-9 shadow-[0_4px_12px_rgba(10,132,255,.25)] rounded-[9px]" />
+        <img src={logo} alt="" className="h-9 w-9 shadow-[0_4px_12px_rgba(10,132,255,.25)] rounded-[9px]" />
         <div>
           <div className="text-[16px] font-bold tracking-[-0.02em]">GameVault</div>
           <div className="text-[11px] text-label-2">v{overview?.app.version ?? "—"}</div>
