@@ -9,6 +9,7 @@
   net      从 NAS 网页端口下载（和 iSCSI 同一条网络路径），测纯网络带宽
   seq      顺序读 1 MB × 4 线程，读游戏大文件：第一次读（多半不在 NAS 缓存里）
   hot      重读 seq 刚读过的前一段：数据在 NAS 内存缓存里，看网络 + iSCSI 的上限
+  hot4k / hot64k  在这段已缓存的数据里随机读：常玩的游戏是什么体验
   rand4k   4 KB 随机读、一次一个：每次读要等多久（卡顿最相关的指标）
   rand64k  64 KB 随机读 × 8 线程：模拟开放世界边玩边加载
 判断规则见 diagnose()，是纯函数，方便单测。
@@ -27,7 +28,7 @@ from storage_engine import run_cmd
 TOKEN_TTL = 7 * 86400
 RUN_TIMEOUT = 600  # 一次测试最多 10 分钟，超时的当作没跑完
 MAX_RESULTS = 20
-PHASES = ("net", "seq", "hot", "rand4k", "rand64k")
+PHASES = ("net", "seq", "hot", "hot4k", "hot64k", "rand4k", "rand64k")
 MIB = 1024 * 1024
 
 
@@ -260,7 +261,13 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
     line = min(links) * 1e6 / 8 / MIB * 0.94 if links else 0.0  # 线速（扣掉协议开销）
 
     tier, label = tier_of(seq, r64mbs, lat50)
-    hot_tier, hot_label = tier_of(max(seq, hot), r64mbs, lat50)
+    h4, h64 = c.get("hot4k") or {}, c.get("hot64k") or {}
+    if h4.get("p50") and h64.get("mbs"):
+        hot_tier, hot_label = tier_of(max(seq, hot), max(r64mbs, float(h64["mbs"])), min(lat50, float(h4["p50"])))
+    else:
+        hot_tier, hot_label = tier_of(max(seq, hot), r64mbs, lat50)
+    if RANK[hot_tier] < RANK[tier]:
+        hot_tier, hot_label = tier, label
 
     found: List[Dict[str, Any]] = []
 
@@ -295,24 +302,33 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
             f"网络最快 {net:.0f} MB/s，游戏盘已经跑到 {max(seq, hot):.0f} MB/s，再快就要换更快的网络。",
             "换 2.5G 或 10G 网卡和交换机（电脑和 NAS 两头都要换），网线用超五类或六类" if sp <= 1000 else
             "换 10G 网卡和交换机（电脑和 NAS 两头都要换），网线用六类或更好" if sp <= 2500 else "", f"网口只有 {sp_txt}")
-    elif net > 0 and line > 0 and net < 0.6 * line:
+    elif net > 0 and line > 0 and net < 0.6 * line and net < 900:  # 万兆以上测出来的上限是测速本身，游戏也用不到
         add("net_slow", "main" if net < 100 else "minor", "网络没跑满带宽",
             f"网口协商的是 {min(links) / 1000:g} Gbps（约 {line:.0f} MB/s），实际只跑到 {net:.0f} MB/s。",
             "检查网线（换六类线）、交换机端口是否降速；到「连接」页看 NAS 的网络提醒（比如拥塞算法）")
 
     # 3. NAS 硬盘
     util = busiest.get("data_util_max")
-    # 读不到硬盘忙碌程度时（比如盘的层次没认出来），随机读又慢、网络延迟正常：也只能是硬盘
+    # NAS 那边每次读要多久（盘上的读延迟）：和电脑上测到的差不多，说明时间都花在 NAS 硬盘上了，不在网络。
+    # 一次只读一个的随机读在 raidz 上每块盘只忙一半左右，单看忙碌程度会漏掉
+    slat = n4.get("vol_lat_ms")
+    hitches = int(r4.get("over100") or 0) + int(r64.get("over100") or 0)
     if (util is not None and util >= 80 and (seq < 0.7 * max(hot, net, 1) or lat50 >= 3)) or \
-            (util is None and lat50 >= 4 and rtt < 1 and not client.get("wifi")):
+            (slat is not None and slat >= 3 and slat >= 0.6 * lat50) or \
+            (util is None and slat is None and lat50 >= 4 and rtt < 1 and not client.get("wifi")):
         media = "机械硬盘" if hdd else "硬盘"
         if has_cache:
-            fix = "已经有读缓存：同一款游戏玩过一两次后会被缓存，之后会快很多；常玩的游戏多、缓存装不下时可以换更大的缓存盘"
+            fix = "已经有读缓存：常玩的游戏会留在 NAS 内存和缓存盘里，体验看上面「常玩的游戏」；新装的游戏头几次会慢，缓存装不下常玩的游戏时可以换更大的缓存盘"
         else:
             fix = "给存储空间加一块 NVMe 读缓存（ZFS 的 L2ARC 或 bcache），常玩的游戏会越来越快；或者把游戏盘建在固态硬盘的存储空间上"
-        add("disk", "main", f"NAS 的{media}跟不上",
-            f"第一次读的游戏数据要从{media}上读" + (f"：测试时硬盘忙到 {util:.0f}%，" if util is not None else "，") +
-            f"顺序读 {seq:.0f} MB/s、每次随机读等 {lat50:.1f} ms（固态硬盘不到 0.2 ms）。", fix, "NAS 硬盘慢")
+        why = f"第一次读的游戏数据要从{media}上读：顺序读 {seq:.0f} MB/s，每次随机读等 {lat50:.1f} ms（固态硬盘不到 0.2 ms）"
+        if slat is not None and lat50 > 0:
+            why += f"，其中 {min(slat, lat50):.1f} ms 花在 NAS 硬盘上，网络只占 {max(0.0, lat50 - slat):.1f} ms"
+        elif util is not None:
+            why += f"，测试时硬盘忙到 {util:.0f}%"
+        if hitches >= 3:
+            why += f"。有 {hitches} 次读盘超过 0.1 秒（硬盘寻道排队），游戏里会感觉到一顿"
+        add("disk", "main", f"NAS 的{media}跟不上", why + "。", fix, "NAS 硬盘慢")
 
     # 4. NAS 处理器
     cpu_core = max((x.get("cpu_max_core") or 0) for x in (ns, nh, n64))
@@ -323,13 +339,13 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
             "测试时关掉 NAS 上的其他重任务（下载、转码、Docker）；ZFS 存储可以把压缩改成 lz4")
 
     # 5. 网络延迟
-    if rtt >= 1.0 and not client.get("wifi"):
+    if rtt >= 1.5 and not client.get("wifi"):  # 测的是 TCP 握手，比 ping 多零点几毫秒
         add("latency", "minor" if rtt < 3 else "main", "网络延迟偏高",
             f"电脑到 NAS 往返一次要 {rtt:.1f} ms（有线局域网一般在 0.3 ms 以内），每次读盘都要多等这么久。",
             "确认没有经过路由器 / 电力猫 / 无线中继；交换机直连最好")
 
     # 6. iSCSI 没跑满网络
-    if net > 0 and hot > 0 and hot < 0.6 * net and not any(f["key"] in ("cpu",) for f in found):
+    if net > 0 and 0 < hot < 0.6 * net and hot < 400 and not any(f["key"] in ("cpu",) for f in found):
         mtl = int(client.get("max_transfer") or 0)
         fix = "重新下载并运行一次连接脚本（会把 Windows iSCSI 单次读取调到 1 MB），然后重启电脑" if mtl and mtl < 1048576 else \
             "重启电脑后再测一次；还是这样的话，把这份报告发给开发者"
@@ -341,8 +357,7 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
     if others >= 20:
         add("busy", "note", "测试时有别的玩家在读盘",
             f"别的游戏盘同时在读（约 {others:.0f} MB/s），这次结果会偏低。", "等大家都不玩的时候再测一次")
-    hitches = int(r4.get("over100") or 0) + int(r64.get("over100") or 0)
-    if hitches >= 3:
+    if hitches >= 3 and not any(f["key"] == "disk" for f in found):  # 硬盘慢时已经写在硬盘那条里
         add("hitch", "minor" if hitches < 20 else "main", f"有 {hitches} 次读盘超过 0.1 秒",
             f"最慢的一次等了 {max(float(r4.get('max') or 0), float(r64.get('max') or 0)):.0f} ms。读盘一次超过 0.1 秒，游戏里就会感觉到明显的一顿。",
             "多半是 NAS 硬盘同时在忙别的（合并、扫描、下载、其他玩家）；空闲时再测一次对比", "偶尔读盘很慢")
@@ -364,7 +379,7 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
         ok_hot = RANK[hot_tier] >= RANK[cat["need"]]
         verdict = cat["ok"] if ok else cat["slow"]
         cats.append({"key": cat["key"], "title": cat["title"], "examples": cat["examples"], "ok": ok,
-                     "verdict": verdict + ("" if ok or not ok_hot else "；常玩的游戏被 NAS 缓存后会好很多")})
+                     "verdict": verdict + ("" if ok or not ok_hot else "；玩过几次、数据被 NAS 缓存后就流畅了"), "ok_hot": ok_hot})
 
     lib = []
     for g in games or []:
@@ -374,16 +389,19 @@ def diagnose(c: Dict[str, Any], nas: Dict[str, Dict[str, Any]], ctx: Dict[str, A
             continue
         need = "A" if ssd == "required" else ("B" if ssd == "recommended" or big else "C")
         ok = RANK[tier] >= RANK[need]
+        ok_hot = RANK[hot_tier] >= RANK[need]
         why = "Steam 上标明需要固态硬盘" if ssd == "required" else ("Steam 上推荐用固态硬盘" if ssd == "recommended" else
                                                          f"体量很大（{(g.get('size_bytes') or 0) / 1024 ** 3:.0f} GB），进图、换场景要读的数据多")
         lib.append({"name": g.get("name") or "", "appid": g.get("appid") or "", "why": why, "ok": ok,
-                    "verdict": "应该流畅" if ok else ("可能卡顿或贴图加载慢" if RANK[tier] + 1 >= RANK[need] else "很可能卡顿")})
+                    "verdict": "应该流畅" if ok else ("第一次玩可能卡，常玩后流畅" if ok_hot else
+                                                     "可能卡顿或贴图加载慢" if RANK[tier] + 1 >= RANK[need] else "很可能卡顿")})
     lib.sort(key=lambda x: (x["ok"], x["name"]))
 
     return {
         "tier": tier, "label": label, "hot_tier": hot_tier, "hot_label": hot_label,
         "headline": headline, "bottlenecks": found,
         "load_10gb_cold": _fmt_load(seq), "load_10gb_hot": _fmt_load(max(seq, hot)),
+        "hot_lat50": float(h4.get("p50") or 0), "hot64_mbs": float(h64.get("mbs") or 0),
         "categories": cats, "library": lib[:30], "library_more": max(0, len(lib) - 30),
         "line_mbs": round(line), "lat50": lat50, "lat99": lat99,
     }
@@ -509,7 +527,7 @@ class PerfTest:
             items = [entry] + [x for x in (self._get("perf_results", []) or []) if x.get("id") != entry["id"]]
             self._put("perf_results", items[:MAX_RESULTS])
         self._audit("perf_test", r["volume_name"], "ok", f"{r['player']} 的电脑：{dg['label']}；{dg['headline']}")
-        return 200, {"ok": True, "label": dg["label"], "headline": dg["headline"],
+        return 200, {"ok": True, "label": dg["label"], "hot_label": dg["hot_label"], "headline": dg["headline"],
                      "tips": [f"{b['title']}：{b['fix']}" if b["fix"] else b["title"] for b in dg["bottlenecks"] if b["severity"] != "note"][:4]}
 
     def delete(self, rid: str) -> bool:

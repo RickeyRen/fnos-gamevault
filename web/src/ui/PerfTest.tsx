@@ -12,6 +12,8 @@ const PHASE_LABEL: Record<string, string> = {
   net: "测网络带宽",
   seq: "顺序读",
   hot: "重读",
+  hot4k: "已缓存数据随机读",
+  hot64k: "已缓存数据随机读",
   rand4k: "随机读延迟",
   rand64k: "边玩边加载",
 };
@@ -131,7 +133,16 @@ function Report({ r, onDelete }: { r: PerfResult; onDelete: () => void }) {
             {d.tier}
           </span>
           <div className="min-w-0">
-            <div className="text-[16px] font-bold">{d.label}</div>
+            <div className="text-[16px] font-bold">
+              <span className="text-[12px] font-semibold text-label-2">第一次玩：</span>
+              {d.label}
+            </div>
+            {d.hot_tier !== d.tier && (
+              <div className="text-[13.5px] font-semibold">
+                <span className="text-[12px] text-label-2">常玩的游戏（NAS 已缓存）：</span>
+                <span className="text-green-ink">{d.hot_label}</span>
+              </div>
+            )}
             <div className="text-[12.5px] text-label-2">{d.headline}</div>
           </div>
         </div>
@@ -148,12 +159,20 @@ function Report({ r, onDelete }: { r: PerfResult; onDelete: () => void }) {
       </div>
 
       {/* 数字 */}
-      <div className="grid grid-cols-2 gap-2 @psm:grid-cols-3 @plg:grid-cols-5">
-        <Metric label="网络带宽" value={fmtRate(res.net?.mbs)} sub={`往返 ${ms(res.rtt?.p50)}`} />
-        <Metric label="顺序读 · 第一次" value={fmtRate(res.seq?.mbs)} sub="读没缓存过的游戏" />
-        <Metric label="顺序读 · 已缓存" value={fmtRate(res.hot?.mbs)} sub="数据在 NAS 内存里" />
-        <Metric label="随机读延迟" value={ms(res.rand4k?.p50)} sub={`最慢 1%：${ms(res.rand4k?.p99)}`} />
-        <Metric label="边玩边加载" value={fmtRate(res.rand64k?.mbs)} sub="64 KB 随机读 × 8" />
+      <div className="grid gap-2 @plg:grid-cols-[1fr_3fr_3fr]">
+        <Group title="网络" cols={1}>
+          <Metric label="带宽" value={fmtRate(res.net?.mbs)} sub={`往返 ${ms(res.rtt?.p50)}`} />
+        </Group>
+        <Group title="第一次玩（数据要从 NAS 硬盘读）">
+          <Metric label="顺序读" value={fmtRate(res.seq?.mbs)} sub="进图、读档" />
+          <Metric label="随机读延迟" value={ms(res.rand4k?.p50)} sub={`最慢 1%：${ms(res.rand4k?.p99)}`} />
+          <Metric label="边玩边加载" value={fmtRate(res.rand64k?.mbs)} sub="64 KB 随机读 × 8" />
+        </Group>
+        <Group title="常玩的游戏（NAS 已缓存）">
+          <Metric label="顺序读" value={fmtRate(res.hot?.mbs)} sub="进图、读档" />
+          <Metric label="随机读延迟" value={ms(res.hot4k?.p50)} sub={res.hot4k ? `最慢 1%：${ms(res.hot4k?.p99)}` : "旧版脚本没测"} />
+          <Metric label="边玩边加载" value={fmtRate(res.hot64k?.mbs)} sub="64 KB 随机读 × 8" />
+        </Group>
       </div>
 
       {/* 链路 */}
@@ -232,6 +251,15 @@ function Report({ r, onDelete }: { r: PerfResult; onDelete: () => void }) {
           删除
         </Button>
       </div>
+    </div>
+  );
+}
+
+function Group({ title, children, cols = 3 }: { title: string; children: ReactNode; cols?: 1 | 3 }) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="px-1 text-[11.5px] font-semibold text-label-2">{title}</span>
+      <div className={cn("grid gap-2", cols === 3 ? "grid-cols-3" : "grid-cols-1")}>{children}</div>
     </div>
   );
 }

@@ -530,8 +530,8 @@ export interface PerfResult {
   nas_link_mbps: number;
   client: { name: string; cpu: string; ram_gb: number; os: string; nic: string; link_mbps: number; wifi: boolean; routed: boolean; letter: string; files: number };
   disks: { name: string; role: string; media: string }[];
-  results: Partial<Record<"net" | "rtt" | "seq" | "hot" | "rand4k" | "rand64k", PerfStat>>;
-  nas: Partial<Record<"net" | "seq" | "hot" | "rand4k" | "rand64k", PerfPhaseNas>>;
+  results: Partial<Record<"net" | "rtt" | "seq" | "hot" | "hot4k" | "hot64k" | "rand4k" | "rand64k", PerfStat>>;
+  nas: Partial<Record<"net" | "seq" | "hot" | "hot4k" | "hot64k" | "rand4k" | "rand64k", PerfPhaseNas>>;
   diagnosis: {
     tier: string;
     label: string;
@@ -541,7 +541,7 @@ export interface PerfResult {
     bottlenecks: PerfBottleneck[];
     load_10gb_cold: string;
     load_10gb_hot: string;
-    categories: { key: string; title: string; examples: string; ok: boolean; verdict: string }[];
+    categories: { key: string; title: string; examples: string; ok: boolean; ok_hot?: boolean; verdict: string }[];
     library: { name: string; appid: string; why: string; ok: boolean; verdict: string }[];
     library_more: number;
     line_mbs: number;

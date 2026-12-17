@@ -90,7 +90,9 @@ def _perf_resolve(iqn: str):
 
 def _perf_games(volume_id: str) -> list:
     lib = store.get_scan_cache("library") or {}
-    return [g for g in lib.get("games", []) or [] if any(i.get("volume_id") == volume_id for i in g.get("instances") or [])]
+    # 玩家盘是母盘的克隆：母盘上的游戏，游戏库里只记在母盘名下，玩家盘上也都有
+    return [g for g in lib.get("games", []) or []
+            if any(i.get("volume_id") == volume_id or i.get("role") == "base" for i in g.get("instances") or [])]
 
 
 perf = PerfTest(store.get_setting, store.set_setting, _perf_resolve, _perf_games, lambda: _nas_ips(),

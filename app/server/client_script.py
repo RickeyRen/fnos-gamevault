@@ -666,6 +666,8 @@ public static class GvBench {
     static long[] seqDone = new long[0];
     static int seqNext;
     static long hotNext;
+    static List<int> hotF = new List<int>();
+    static List<long> hotO = new List<long>();
     public static string LastError = "";
 
     public static int Collect(string root, long minBytes, int maxFiles, int maxSeconds) {
@@ -803,6 +805,7 @@ public static class GvBench {
         for (int k = 0; k < seqIdx.Length && have < limit; k++) {
             for (long o = 0; o + bs <= seqDone[k] && have < limit; o += bs) { segF.Add(seqIdx[k]); segO.Add(o); have += bs; }
         }
+        hotF = segF; hotO = segO;
         if (segF.Count == 0) return new GvStat();
         hotNext = -1;
         int n = segF.Count;
@@ -817,6 +820,34 @@ public static class GvBench {
                     int got;
                     double t0 = sw.Elapsed.TotalMilliseconds;
                     if (!ReadAt(h, segO[i], buf, bs, out got) || got <= 0) break;
+                    acc.L.Add((float)(sw.Elapsed.TotalMilliseconds - t0));
+                    acc.Bytes += got;
+                }
+            } finally {
+                foreach (SafeFileHandle h in hs.Values) h.Dispose();
+                VirtualFree(buf, UIntPtr.Zero, 0x8000);
+            }
+        });
+    }
+
+    // 已缓存数据上的随机读：只在 Hot 读过的那段里随机挑位置（常玩的游戏就是这种情况）
+    public static GvStat HotRand(int threads, int bs, double secs, int seed) {
+        int n = hotF.Count;
+        if (n == 0) return new GvStat();
+        int seg = 1048576;
+        return Run(threads, secs, (acc, stopAt, sw, tid) => {
+            var rnd = new Random(seed + tid * 7919);
+            IntPtr buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)bs, 0x3000, 0x04);
+            var hs = new Dictionary<int, SafeFileHandle>();
+            try {
+                while (sw.Elapsed.TotalSeconds < stopAt) {
+                    int i = rnd.Next(n);
+                    long off = hotO[i] + (long)rnd.Next(Math.Max(1, (seg - bs) / (int)ALIGN)) * ALIGN;
+                    SafeFileHandle h;
+                    if (!hs.TryGetValue(hotF[i], out h)) { h = Open(Files[hotF[i]]); if (h == null) break; hs[hotF[i]] = h; }
+                    int got;
+                    double t0 = sw.Elapsed.TotalMilliseconds;
+                    if (!ReadAt(h, off, buf, bs, out got) || got <= 0) break;
                     acc.L.Add((float)(sw.Elapsed.TotalMilliseconds - t0));
                     acc.Bytes += got;
                 }
@@ -988,23 +1019,29 @@ $RunId = $r.run_id
 $res = @{}
 try {
     $res.rtt = S ([GvBench]::Rtt($NasIp, $Port, 20))
-    Say ("[1/5] 网络延迟 {0:N2} ms；测网络带宽" -f $res.rtt.p50)
+    Say ("[1/7] 网络延迟 {0:N2} ms；测网络带宽" -f $res.rtt.p50)
     Phase "net"
     $res.net = S ([GvBench]::Http("http://${NasIp}:$Port/api/perftest/stream?token=$Token&run=$RunId&secs=8", 6))
     Say ("      网络 {0:N0} MB/s" -f $res.net.mbs)
-    Say "[2/5] 顺序读（第一次读的游戏数据）"
+    Say "[2/7] 顺序读（第一次读的游戏数据）"
     Phase "seq"
     $res.seq = S ([GvBench]::Seq(4, 1MB, 10))
     Say ("      {0:N0} MB/s" -f $res.seq.mbs)
-    Say "[3/5] 重读（数据已在 NAS 缓存里）"
+    Say "[3/7] 重读（数据已在 NAS 缓存里，相当于常玩的游戏）"
     Phase "hot"
     $res.hot = S ([GvBench]::Hot(4, 1MB, 6, 512MB))
     Say ("      {0:N0} MB/s" -f $res.hot.mbs)
-    Say "[4/5] 4 KB 随机读延迟"
+    Say "[4/7] 已缓存数据的随机读"
+    Phase "hot4k"
+    $res.hot4k = S ([GvBench]::HotRand(1, 4096, 4, (Get-Random)))
+    Phase "hot64k"
+    $res.hot64k = S ([GvBench]::HotRand(8, 65536, 4, (Get-Random)))
+    Say ("      每次读 {0:N2} ms；边玩边加载 {1:N0} MB/s" -f $res.hot4k.p50, $res.hot64k.mbs)
+    Say "[5/7] 4 KB 随机读延迟（第一次读的游戏数据）"
     Phase "rand4k"
     $res.rand4k = S ([GvBench]::Rand(1, 4096, 8, (Get-Random)))
     Say ("      每次读 {0:N2} ms（中位），最慢 1% 要 {1:N1} ms" -f $res.rand4k.p50, $res.rand4k.p99)
-    Say "[5/5] 边玩边加载（64 KB 随机读 × 8）"
+    Say "[6/7] 边玩边加载（64 KB 随机读 × 8，第一次读的游戏数据）"
     Phase "rand64k"
     $res.rand64k = S ([GvBench]::Rand(8, 65536, 8, (Get-Random)))
     Say ("      {0:N0} MB/s" -f $res.rand64k.mbs)
@@ -1014,9 +1051,11 @@ try {
     try { $null = Post @{ token = $Token; stage = "error"; run_id = $RunId; error = $err } } catch {}
     Fail "测试没完成：$err"
 }
+Say "[7/7] 交给 NAS 分析"
 $out = Post @{ token = $Token; stage = "done"; run_id = $RunId; results = $res }
 Write-Host ""
-Write-Host ("[GameVault] 结果：{0}" -f $out.label) -ForegroundColor Green
+Write-Host ("[GameVault] 第一次玩的游戏：{0}" -f $out.label) -ForegroundColor Green
+Write-Host ("[GameVault] 常玩的游戏（NAS 已缓存）：{0}" -f $out.hot_label) -ForegroundColor Green
 Write-Host ("[GameVault] {0}" -f $out.headline) -ForegroundColor Green
 foreach ($t in @($out.tips)) { if ($t) { Write-Host ("  · " + $t) -ForegroundColor Yellow } }
 Write-Host "[GameVault] 完整报告（瓶颈分析、哪些游戏可能会卡）在 GameVault 网页的「性能」页" -ForegroundColor Cyan

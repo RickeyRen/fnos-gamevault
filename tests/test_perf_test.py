@@ -68,6 +68,24 @@ def test_disk_without_util():
     assert d["headline"].startswith("主要瓶颈：NAS 硬盘慢")
 
 
+def test_real_raidz_hdd_on_100g():
+    """9800X3D 实测（100G 直连，raidz1 机械盘 + NVMe 缓存）：瓶颈是硬盘，不是网络 / iSCSI。"""
+    c = {"rtt": {"p50": 0.92}, "net": {"mbs": 2251}, "seq": {"mbs": 291}, "hot": {"mbs": 722},
+         "hot4k": {"p50": 0.35}, "hot64k": {"mbs": 900},
+         "rand4k": {"p50": 12.08, "p99": 48.8, "over100": 0, "max": 75}, "rand64k": {"mbs": 3.3, "over100": 74, "max": 345}}
+    nas = {"seq": {"data_util_max": 79.7, "cpu_pct": 31, "cpu_max_core": 54}, "hot": {"cpu_pct": 33, "cpu_max_core": 83},
+           "rand4k": {"data_util_max": 45.6, "vol_lat_ms": 11.98}, "rand64k": {"data_util_max": 62.3, "vol_lat_ms": 42}}
+    ctx = dict(HDD_CTX, disks=HDD_CTX["disks"] + [{"name": "nvme2n1", "role": "cache", "media": "SSD"}],
+               client={"link_mbps": 100000}, nas_link_mbps=100000)
+    d = p.diagnose(c, nas, ctx)
+    assert keys(d) == ["disk"], d["bottlenecks"]
+    assert "74 次" in d["bottlenecks"][0]["detail"] and "网络只占 0.1 ms" in d["bottlenecks"][0]["detail"]
+    assert d["tier"] == "D" and d["hot_tier"] in ("A", "S"), (d["tier"], d["hot_tier"])
+    assert d["headline"] == "主要瓶颈：NAS 硬盘慢"
+    open_cat = next(x for x in d["categories"] if x["key"] == "open")
+    assert not open_cat["ok"] and open_cat["ok_hot"] and "缓存" in open_cat["verdict"]
+
+
 def test_wifi_and_routed():
     ctx = dict(HDD_CTX, client={"link_mbps": 866, "wifi": True, "routed": True})
     d = p.diagnose(res(60, 70, 75, 4, 20, rtt=3.5), {}, ctx)
