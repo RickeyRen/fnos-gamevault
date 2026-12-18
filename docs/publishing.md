@@ -162,6 +162,13 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
+**2.9.3 提交时直接粘贴的审核说明**（492 字，2026-12-17 提交，平台 x86 & ARM；撤回了审核中的 2.9.2，2.9.3 包含它的全部内容）：
+
+```
+权限（同 2.8.8）：服务以包用户 gamevault 运行。run-as=root 只给 cmd/main 生命周期脚本，装好 sudo 规则后 setpriv 降权。建卷、写 iSCSI configfs、挂 NTFS 经 sudo 调 cmd/gv-priv 逐条执行：只认白名单，只碰自己建的卷。2.9.3 新增性能测试：电脑运行测速脚本只读游戏盘，NAS 同时读 /proc、/sys 统计；白名单只多只读的 zpool status。脚本上报的 /api/perftest/report、/stream 不走登录，但须带脚本内置的随机令牌（7 天过期）。另含撤回的 2.9.2：建 iSCSI 块设备后端前先 modprobe target_core_iblock（已在白名单），修复配对报 Invalid argument。
+验证：按向导建母盘，Windows 跑连接脚本；「性能」页下载测速脚本在电脑上运行。隐私：只向 Steam 商店和 api.steamcmd.net 发 AppID。源码 github.com/RickeyRen/fnos-gamevault
+```
+
 **2.9.2 提交时直接粘贴的审核说明**（446 字，2026-12-16 提交，平台 x86 & ARM；2.9.1 已于 2026-12-16 17:43 上架）：
 
 ```
