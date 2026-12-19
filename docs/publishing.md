@@ -162,7 +162,10 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
-**2.9.4 审核说明**（498 字，2026-12-19 已提交审核；平台 x86 & ARM；2.9.3 已于 2026-12-18 21:36 上架）：
+**2.9.4 审核说明**（498 字，2026-12-19 已提交审核，同日被驳回；平台 x86 & ARM；2.9.3 已于 2026-12-18 21:36 上架）：
+
+> **2.9.4 驳回原因**：应用走统一网关（gatewayPrefix=/app/gamevault、gatewaySocket=app.sock），manifest 必须声明 `os_min_version >= 1.1.3100`。已在 manifest 加 `os_min_version = 1.1.3100`，`tests/test_manifest.py` 防回退。以后每个版本的 manifest 都要带这个字段。
+
 
 ```
 权限（同 2.8.8，2.9.4 无新增）：服务以包用户 gamevault 运行。run-as=root 只给 cmd/main 生命周期脚本，装好 sudo 规则后 setpriv 降权。建卷、写 iSCSI configfs、挂 NTFS 经 sudo 调 cmd/gv-priv 逐条执行：只认白名单，只碰自己建的卷。2.9.4 修复数据损坏：电脑睡眠或快速启动关机时盘仍挂在 Windows 上，夜间合并误当关机重建玩家盘致 NTFS 损坏；现在重建前用 ntfs-3g.probe --readwrite（白名单已有，只探测不写）确认已卸载。连接脚本关闭 Windows 快速启动（HiberbootEnabled=0，有提示），改用 WMI 清理旧的自动连接；玩家盘换名后总览提醒重跑脚本；游戏盘改 sync=standard（白名单已有）。
