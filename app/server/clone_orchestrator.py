@@ -90,7 +90,7 @@ class CloneOrchestrator:
                 "-V", f"{size_gb}G",
                 "-o", f"volblocksize={vbs}",
                 "-o", "dedup=off",
-                "-o", "sync=disabled",
+                "-o", "sync=standard",
                 "-o", "compression=lz4",
                 full,
             ], timeout=20)
@@ -132,7 +132,7 @@ class CloneOrchestrator:
             rc2, _, err2 = run_cmd([
                 "zfs", "clone",
                 "-o", "dedup=off",
-                "-o", "sync=disabled",
+                "-o", "sync=standard",
                 snap_name,
                 clone_full,
             ], timeout=15)
@@ -180,7 +180,7 @@ class CloneOrchestrator:
             rc1, _, err1 = run_cmd(["zfs", "destroy", "-r", clone_full_name], timeout=60)
             if rc1 != 0:
                 return {"ok": False, "error": f"销毁旧克隆盘失败（请确认已停止对应 iSCSI LUN）: {err1.strip()}"}
-            rc2, _, err2 = run_cmd(["zfs", "clone", "-o", "dedup=off", "-o", "sync=disabled", snap_name, clone_full_name], timeout=15)
+            rc2, _, err2 = run_cmd(["zfs", "clone", "-o", "dedup=off", "-o", "sync=standard", snap_name, clone_full_name], timeout=15)
             if rc2 != 0:
                 return {"ok": False, "error": f"重建克隆盘失败: {err2.strip()}"}
             self.prune_zfs_snapshots(base_full_name)

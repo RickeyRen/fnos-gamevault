@@ -240,8 +240,8 @@ class StorageEngine:
             w.append(f"volblocksize={volblock // 1024}K 过大，随机写存在严重读改写放大（建议 16K~64K）")
         if dedup not in ("off", "-", ""):
             w.append("已开启 ZFS Dedup，NTFS 跨卷难以对齐去重且极耗内存/IOPS")
-        if sync == "standard":
-            w.append("sync=standard 在无独立 SLOG 机械盘上会显著拉高写延迟")
+        if sync == "disabled":
+            w.append("sync=disabled：Windows 要求落盘的写入不会真正落盘，NAS 断电或死机时会丢掉最近几秒的写入（存档、刚下载的更新）")
         return w
 
     def get_zfs_arc_stats(self) -> Dict[str, Any]:

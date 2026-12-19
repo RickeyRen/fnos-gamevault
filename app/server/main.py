@@ -38,7 +38,7 @@ from iscsi_manager import IscsiManager
 from merge_engine import MergeRunner, fix_clone_identity, format_ntfs, preview_from_library
 from metrics_collector import MetricsCollector
 from storage_engine import StorageEngine
-from storage_engine import run_cmd
+from storage_engine import GV_PROP, run_cmd
 from store import Store
 
 
@@ -1687,12 +1687,42 @@ def _migrate_lvm_tags() -> None:
                 run_cmd(["lvchange", "--addtag", "gamevault", n], timeout=30)
 
 
+SYNC_MIGRATED_KEY = "zvol_sync_standard"
+
+
+def _migrate_zvol_sync() -> None:
+    """2.9.4 之前建的 ZFS 游戏盘是 sync=disabled：Windows 发来的「写入落盘」请求被 ZFS 忽略，
+    NAS 断电或死机会丢掉最近几秒 Windows 以为已经存好的写入（存档、Steam 刚下载的文件）。
+    一次性改回 standard；之后管理员手动改的值不再动。"""
+    if store.get_setting(SYNC_MIGRATED_KEY, False):
+        return
+    rc, out, _ = run_cmd(["zfs", "get", "-H", "-t", "volume", "-o", "name,property,value",
+                          "sync," + GV_PROP], timeout=30)
+    if rc != 0:
+        return
+    props: Dict[str, Dict[str, str]] = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            props.setdefault(parts[0], {})[parts[1]] = parts[2]
+    ok = True
+    for name, pv in sorted(props.items()):
+        if pv.get(GV_PROP) == "yes" and pv.get("sync") == "disabled":
+            rc, _, err = run_cmd(["zfs", "set", "sync=standard", name], timeout=15)
+            ok = ok and rc == 0
+            store.log_audit("zvol_sync", name, "ok" if rc == 0 else "error",
+                            "游戏盘改为 sync=standard（Windows 要求落盘的写入真正落盘）" + ("" if rc == 0 else "：" + err.strip()))
+    if ok:
+        store.set_setting(SYNC_MIGRATED_KEY, True)
+
+
 def main() -> None:
     global _storage_notes
     try:
         auth.configured()  # 应用设置里重置过密码：服务一启动就生效
         _storage_notes = system_check.activate_storage()
         _migrate_lvm_tags()
+        _migrate_zvol_sync()
         if store.get_setting("bcache_tuning", False):
             system_check.apply_bcache_tuning()
     except Exception as e:  # noqa: BLE001
