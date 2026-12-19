@@ -716,6 +716,66 @@ class MergeRunner:
         self.step, self.progress = step, progress
         self._log(step)
 
+    # ---------- 重建前的安全检查 ----------
+    def _hold_still_mounted(self, cands: List[Dict[str, Any]], saved_exports: List[Dict[str, Any]],
+                            rw_state: Optional[Callable[[str, str], str]] = None) -> List[Dict[str, Any]]:
+        """没连着的电脑不一定关机了：睡眠、Windows「快速启动」式关机、断网断电时，Windows 还挂着这块盘，
+        内存里缓存着旧的文件系统。这时重建，电脑醒来后会拿旧缓存去写新盘，NTFS 必坏（目录损坏、文件里一串 0）。
+        盘的 NTFS 没有正常卸载（ntfs-3g 认为 hibernated / unclean）就不重建：马上恢复导出，返回这些盘。
+        cands 里的盘必须已经暂停导出（否则 ntfs-3g.probe 打不开）。"""
+        if rw_state is None:
+            import safety  # 延迟导入：safety 也依赖本模块
+            rw_state = safety.ntfs_rw_state
+        held = []
+        for c in cands:
+            st = rw_state(c["device_path"], c["name"] + "_rw")
+            if st not in ("hibernated", "unclean"):
+                continue
+            held.append(c)
+            who = c.get("owner") or c["name"]
+            why = "Windows 快速启动 / 休眠" if st == "hibernated" else "电脑在睡眠、快速启动式关机或断电"
+            self._log(f"{who} 的电脑没连着，但盘没有正常断开（{why}，Windows 还挂着这块盘）："
+                      f"这次只读它的快照、不重建，等它正常关机后再更新", "warn")
+            e = next((x for x in saved_exports if x["volume_id"] == c["id"]), None)
+            if e:
+                saved_exports.remove(e)
+                v = next((x for x in self.d["volumes"]() if x["id"] == c["id"]), c)
+                r = self.d["export"](v) or {}
+                self._log(f"已恢复导出 {c['name']}" if r.get("ok", True) else f"恢复导出 {c['name']} 失败: {r.get('error')}",
+                          "info" if r.get("ok", True) else "error")
+        return held
+
+    def _kick_precheck(self, kick: set, clones: List[Dict[str, Any]],
+                       health: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> set:
+        """常开的电脑要先断开它的盘才能重建。断开前先在瞬时快照上体检：盘被 Windows 标记为需要检查、或者读不了，
+        断开也没用（体检会挡住重建），白白让电脑掉一次盘。返回体检通过、可以断开的盘 id。"""
+        if not kick:
+            return set()
+        if health is None:
+            import safety  # 延迟导入：safety 也依赖本模块
+
+            def health(c: Dict[str, Any]) -> Dict[str, Any]:
+                sn = safety.create_temp_snapshot(c)
+                if not sn.get("ok"):
+                    return {"ok": False, "error": f"拍快照失败：{sn.get('error')}"}
+                try:
+                    return safety.ntfs_health(sn["device"], c["name"] + "_k")
+                finally:
+                    safety.drop_temp_snapshot(sn)
+        ok = set()
+        for c in clones:
+            if c["id"] not in kick:
+                continue
+            h = health(c)
+            if h.get("ok"):
+                ok.add(c["id"])
+                continue
+            who = c.get("owner") or c["name"]
+            why = ("被 Windows 标记为需要检查磁盘：在那台电脑上以管理员身份运行「chkdsk 盘符: /f」" if h.get("dirty")
+                   else f"读不了：{h.get('error')}")
+            self._log(f"{who} 的盘{why}。这次不断开 TA 的电脑", "warn")
+        return ok
+
     def topology(self) -> Dict[str, Any]:
         vols = self.d["volumes"]()
         bases = [v for v in vols if v.get("role") == "base"]
@@ -1016,6 +1076,15 @@ class MergeRunner:
         result: Dict[str, Any] = {"started_at": started, "reason": reason, "status": "error", "added": [], "skipped": [], "bytes": 0, "errors": []}
         importing = bool(import_roots)
         kick = kick or set()
+        followup = reason.startswith(("补更新", "更新常开"))
+        abort_msg = ""
+        if kick and not importing:
+            # 先体检再断开：盘本来就有问题时断开也没用，只会让那台电脑白掉一次盘
+            self._set("断开常开的电脑前，先在快照上体检它的盘", 0.01)
+            passed = self._kick_precheck(kick, clones)
+            if not passed and followup:
+                abort_msg = "体检没通过，这次不断开、不更新（原因见上面的日志）"
+            kick = passed
         # 还连着电脑、又不要求断开的玩家盘：读快照，不暂停导出、不重建
         live_ids = set() if importing else (self.online_ids(topo) - {base["id"]} - kick)
         offline = [c for c in clones if c["id"] not in live_ids]
@@ -1026,6 +1095,8 @@ class MergeRunner:
         snaps: Dict[str, Dict[str, Any]] = {}
         copied_ok = False
         try:
+            if abort_msg:
+                raise RuntimeError(abort_msg)
             self._set(f"准备：母盘 {base['name']}，" + (f"从 {len(import_roots)} 个目录导入" if importing else f"{len(clones)} 块玩家盘"), 0.02)
             for e in list(saved_exports):
                 r = self.d["unexport"](e["iqn"]) or {}
@@ -1046,6 +1117,16 @@ class MergeRunner:
                     self._log(f"{e['name']} 的电脑一直开着且已空闲，先断开它的游戏盘，更新完自动接回", "warn")
             if priv.IS_ROOT:
                 os.makedirs(MNT_ROOT, exist_ok=True)
+
+            if not importing:
+                # 没连着 ≠ 关机了：盘没正常卸载的（睡眠、快速启动），重建会弄坏 Windows 里还挂着的盘
+                held = self._hold_still_mounted([c for c in offline if c["id"] not in kick], saved_exports)
+                for c in held:
+                    offline.remove(c)
+                    live.append(c)
+                if held and followup and not offline:
+                    raise RuntimeError("、".join(c.get("owner") or c["name"] for c in held)
+                                       + " 的电脑没有正常关机（睡眠或快速启动），盘还挂在 Windows 上：这次不更新，等它正常关机后再说")
 
             import safety  # 延迟导入：safety 也依赖本模块
             safety.cleanup_temp_snapshots([base, *clones])
@@ -1246,10 +1327,15 @@ class MergeRunner:
                             if e["volume_id"] in {c["id"] for c in clones}:
                                 self.d["unexport"](e["iqn"])
                                 saved_exports.append(e)
+                        held = self._hold_still_mounted(rebuild, saved_exports)
+                        if held:
+                            rebuild = [c for c in rebuild if c not in held]
+                            result["errors"].append("、".join(c.get("owner") or c["name"] for c in held)
+                                                    + " 的盘还挂在没正常关机的电脑上，这次不重建，下次合并时再重建")
                 if rebuild:
                     self._set("用新母盘重建克隆盘", 0.9)
                 self._rebuild(rebuild, base, result)
-                if importing and not rebuild and clones:
+                if importing and not rebuild and clones and not result["errors"]:
                     result["errors"].append("克隆盘未重建（有玩家在线），下次合并时会自动重建")
                 if not importing:
                     rebuilt_ok = [c["id"] for c in rebuild if not any(c["name"] in e for e in result["errors"])]

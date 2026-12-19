@@ -207,6 +207,14 @@ if (-not $Letter) { $Letter = ([char[]](69..90) | ForEach-Object { "$_" } | Wher
 if ("$($part.DriveLetter)" -ne $Letter) { Set-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -NewDriveLetter $Letter }
 Say "游戏盘：${Letter}:"
 
+# Windows「快速启动」式关机其实是休眠：游戏盘仍挂在 Windows 里、内存里缓存着旧的文件系统。
+# NAS 夜里会在电脑关机时用新母盘重建玩家盘，开机后 Windows 拿旧缓存写新盘会把盘写坏，所以关掉快速启动（不影响睡眠和休眠）。
+$pw = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+if ((Get-ItemProperty $pw -ErrorAction SilentlyContinue).HiberbootEnabled -ne 0) {
+    Set-ItemProperty $pw HiberbootEnabled 0 -Type DWord -ErrorAction SilentlyContinue
+    Say "已关闭 Windows「快速启动」：它的关机其实是休眠，游戏盘会一直挂着，NAS 夜里更新这块盘时会把它写坏（开机会慢几秒）"
+}
+
 Update-HostStorageCache
 try {
     $max = (Get-PartitionSupportedSize -DriveLetter $Letter -ErrorAction Stop).SizeMax
