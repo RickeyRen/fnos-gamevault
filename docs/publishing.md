@@ -162,6 +162,13 @@ GameVault 用于把一份游戏共享给家中多台 Windows 电脑：在用户�
 隐私：不收集数据；只发 AppID 给上述公开接口。源码 github.com/RickeyRen/fnos-gamevault
 ```
 
+**2.9.5 审核说明**（499 字，2026-12-19 08:21 上传并提交审核；平台 x86 & ARM；安装要求 ≥ 1.1.3100；包含被驳回的 2.9.4 全部内容）：
+
+```
+权限（同 2.8.8，无新增）：服务以包用户 gamevault 运行，run-as=root 只给 cmd/main 生命周期脚本后 setpriv 降权；建卷、写 configfs、挂 NTFS 经 sudo 调 cmd/gv-priv，只认白名单、只碰自己建的卷。已按驳回意见补 os_min_version=1.1.3100。2.9.5 含被驳回的 2.9.4：重建玩家盘前用 ntfs-3g.probe 确认 Windows 已卸载，防快速启动时写坏 NTFS；连接脚本关快速启动、用 WMI 清旧连接；游戏盘改 sync=standard。新增头像：连接脚本读本机 Steam 头像缓存传到 /api/avatar/upload（不走登录，须带脚本内置随机令牌，30 天过期，只收 512KB 内图片），不访问 Steam 网站、不传账号。lvs 跳过 zvol。
+验证：按向导建母盘，Windows 跑连接脚本，总览显示头像。隐私：只向 Steam 商店和 api.steamcmd.net 发 AppID。源码 github.com/RickeyRen/fnos-gamevault
+```
+
 **2.9.4 审核说明**（498 字，2026-12-19 已提交审核，同日被驳回；平台 x86 & ARM；2.9.3 已于 2026-12-18 21:36 上架）：
 
 > **2.9.4 驳回原因**：应用走统一网关（gatewayPrefix=/app/gamevault、gatewaySocket=app.sock），manifest 必须声明 `os_min_version >= 1.1.3100`。已在 manifest 加 `os_min_version = 1.1.3100`，`tests/test_manifest.py` 防回退。以后每个版本的 manifest 都要带这个字段。
