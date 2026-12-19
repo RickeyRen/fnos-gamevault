@@ -301,12 +301,21 @@ export interface Library {
   games: Game[];
 }
 
+/** 玩家的盘换过一块、target 名变了，那台电脑还没连上新名字 */
+export interface RenamedTarget {
+  old: string;
+  new: string;
+  owner: string;
+  volume_id: string;
+  since: number;
+}
+
 export interface Overview {
   app: { name: string; version: string };
   storage: Storage;
   metrics: Metrics;
   history: Metrics[];
-  iscsi: { targets: Target[]; active_sessions: Session[]; online_player_count: number; exports: ExportInfo[] };
+  iscsi: { targets: Target[]; active_sessions: Session[]; online_player_count: number; exports: ExportInfo[]; renamed?: RenamedTarget[] };
   library: Library | null;
   scan_running: boolean;
   benchmark_running: boolean;

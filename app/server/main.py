@@ -537,11 +537,54 @@ def _reconcile_exports_locked() -> None:
         if not os.path.exists(e["device_path"]):
             if _volume_gone(e["volume_id"]):
                 # 盘已经不在了（比如从 LVM 迁到 ZFS 后旧盘被删）：留着这条记录只会每 3 秒白试一次
+                _note_renamed(e)
                 store.remove_export(e["iqn"])
                 store.log_audit("iscsi_export", e["name"], "ok", "这块盘已不存在，清掉它的旧导出记录")
             continue
         res = iscsi.export_block(e["name"], e["device_path"], access=store.get_access(e["volume_id"]))
         store.log_audit("iscsi_export", e["name"], "ok" if res.get("ok") else "error", "自动恢复：" + str(res.get("message") or res.get("error", "")))
+
+
+RENAMED_KEY = "renamed_targets"
+
+
+def _note_renamed(gone: dict) -> None:
+    """玩家的盘换了一块（换存储空间、重新建玩家盘），新盘的 target 名跟着盘名变了：那位玩家电脑上的 Windows
+    还记着旧名字，会一直白连、永远连不上新盘。旧盘的导出记录被清掉时记下来，总览提醒去那台电脑上重新运行连接脚本；
+    NAS 看到那台电脑连上新盘后提醒自动消失（见 _renamed_view）。"""
+    try:
+        roles = store.get_volume_roles()
+        inis = set(store.get_access(gone["volume_id"]).get("initiators") or [])
+        owner = (roles.get(gone["volume_id"]) or {}).get("owner", "")
+        new = None
+        for x in store.list_exports():
+            if x["iqn"] == gone["iqn"] or (roles.get(x["volume_id"]) or {}).get("role") == "base":
+                continue
+            xo = (roles.get(x["volume_id"]) or {}).get("owner", "")
+            if inis & set(store.get_access(x["volume_id"]).get("initiators") or []) or (owner and xo.lower() == owner.lower()):
+                new = x
+                break
+        if not new:
+            return
+        notes = dict(store.get_setting(RENAMED_KEY, {}) or {})
+        notes[gone["iqn"]] = {"old": gone["iqn"], "new": new["iqn"], "owner": owner or (roles.get(new["volume_id"]) or {}).get("owner", ""),
+                              "volume_id": new["volume_id"], "since": int(time.time())}
+        store.set_setting(RENAMED_KEY, notes)
+    except Exception as ex:  # noqa: BLE001
+        print(f"note renamed error: {ex}", flush=True)
+
+
+def _renamed_view(targets: list) -> list:
+    """还没连上新盘的「换了名字的盘」。新盘已经有电脑连着（说明那台电脑重新运行过连接脚本）就清掉这条提醒。"""
+    notes = dict(store.get_setting(RENAMED_KEY, {}) or {})
+    if not notes:
+        return []
+    live = {t.get("iqn") or t.get("name") for t in targets if t.get("active_clients")}
+    exported = {e["iqn"] for e in store.list_exports()}
+    keep = {k: v for k, v in notes.items() if v.get("new") in exported and v.get("new") not in live}
+    if keep != notes:
+        store.set_setting(RENAMED_KEY, keep)
+    return sorted(keep.values(), key=lambda v: v.get("since", 0))
 
 
 def _volume_gone(volume_id: str) -> bool:
@@ -712,6 +755,7 @@ def _build_overview(lite: bool = False) -> dict:
             "active_sessions": active_sessions,
             "online_player_count": len({s["peer_ip"] for s in active_sessions}),
             "exports": _exports_view(),
+            "renamed": _renamed_view(targets),
         },
         "library": lib,
         "scan_running": _scan_running,

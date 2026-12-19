@@ -47,17 +47,12 @@ try {
 } catch { }
 
 if ($CleanFnos) {
-    $text = (iscsicli ListPersistentTargets) -join "`n"
-    foreach ($b in ($text -split "(?=Target Name\s*:)")) {
-        if ($b -notmatch "Target Name\s*:\s*(\S+)") { continue }
-        $tn = $Matches[1]
-        if ($tn -notlike "iqn.*com.fnnas:*") { continue }
-        if ($b -notmatch "Address and Socket\s*:\s*(\S+)\s+(\d+)") { continue }
-        $addr = $Matches[1]; $sock = $Matches[2]
-        if ($NasIps -notcontains $addr) { continue }
-        $ini = if ($b -match "Initiator Name\s*:\s*(\S+)") { $Matches[1] } else { "*" }
-        $port = if ($b -match "Port Number\s*:\s*(\d+)") { $Matches[1] } else { "*" }
-        $null = iscsicli RemovePersistentTarget $ini $tn $port $addr $sock
+    # 用 WMI 读持久目标：iscsicli 的输出跟着系统语言变，按英文标签解析在中文 Windows 上认不出
+    foreach ($pt in @(Get-CimInstance -Namespace root/wmi -ClassName MSiSCSIInitiator_PersistentLoginClass -ErrorAction SilentlyContinue)) {
+        $tn = $pt.TargetName
+        if ($tn -notlike "iqn.*com.fnnas:*" -or $NasIps -notcontains $pt.TargetPortal.Address) { continue }
+        $port = if ($pt.InitiatorPortNumber -eq 4294967295) { "*" } else { "$($pt.InitiatorPortNumber)" }
+        $null = iscsicli RemovePersistentTarget $pt.InitiatorInstance $tn $port $pt.TargetPortal.Address $pt.TargetPortal.Port 2>&1
         Say "已删除旧的飞牛 iSCSI 自动连接 $tn"
     }
 }
@@ -155,23 +150,28 @@ if (-not $t.IsConnected) {
     Remove-Job $job -Force -ErrorAction SilentlyContinue
 }
 Say "已连接 $Iqn（开机自动连接）"
-# 以前连过、现在已经不存在的 GameVault 盘（比如 NAS 换了存储、盘改了名）：去掉它的开机自动连接，免得每次开机白等
+# 以前连过、现在已经不存在的 GameVault 盘（比如 NAS 换了存储、盘改了名）：去掉它的开机自动连接和还在重试的会话，
+# 免得 Windows 每 5 秒白连一次旧名字、每次开机白等。旧名字 NAS 已经不再广播，Get-IscsiTarget 里往往看不到，
+# 所以按「持久目标」和「会话」两份清单找；正连着的盘（比如正在装游戏的母盘）不动。
 if ($IqnPrefix) {
-    foreach ($ot in @(Get-IscsiTarget -ErrorAction SilentlyContinue | Where-Object { $_.NodeAddress -like "${IqnPrefix}:*" -and $_.NodeAddress -ne $Iqn -and -not $_.IsConnected })) {
-        foreach ($x in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $ot.NodeAddress)) {
+    $live = @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object IsConnected | ForEach-Object TargetNodeAddress)
+    $stale = @{}
+    foreach ($ot in @(Get-IscsiTarget -ErrorAction SilentlyContinue | Where-Object { -not $_.IsConnected })) { $stale[$ot.NodeAddress] = 1 }
+    foreach ($x in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object { -not $_.IsConnected })) { $stale[$x.TargetNodeAddress] = 1 }
+    # 持久目标用 WMI 读：iscsicli 的输出跟着系统语言变（中文是「目标名称」），按文字解析在中文 Windows 上一条都认不出
+    $persist = @(Get-CimInstance -Namespace root/wmi -ClassName MSiSCSIInitiator_PersistentLoginClass -ErrorAction SilentlyContinue | ForEach-Object {
+        [pscustomobject]@{ T = $_.TargetName; I = $_.InitiatorInstance; A = $_.TargetPortal.Address; S = $_.TargetPortal.Port
+                           P = $(if ($_.InitiatorPortNumber -eq 4294967295) { "*" } else { "$($_.InitiatorPortNumber)" }) }
+    })
+    foreach ($pt in $persist) { $stale[$pt.T] = 1 }
+    foreach ($t in @($stale.Keys | Where-Object { $_ -like "${IqnPrefix}:*" -and $_ -ne $Iqn -and $live -notcontains $_ })) {
+        foreach ($x in @(Get-IscsiSession -ErrorAction SilentlyContinue | Where-Object TargetNodeAddress -eq $t)) {
             Unregister-IscsiSession -SessionIdentifier $x.SessionIdentifier -ErrorAction SilentlyContinue
         }
         # 开机自动连接登记在 iscsicli 的持久目标里，要按原样的发起端 / 端口 / 地址删
-        $cur = @{}
-        foreach ($ln in @(iscsicli ListPersistentTargets 2>$null) + @("Target Name : -")) {
-            if ($ln -match "^\s*Target Name\s*:\s*(\S+)") {
-                if ($cur.T -eq $ot.NodeAddress -and $cur.A) { $null = iscsicli RemovePersistentTarget $cur.I $cur.T $cur.P $cur.A $cur.S 2>&1 }
-                $cur = @{ T = $Matches[1]; P = "*" }
-            } elseif ($ln -match "^\s*Address and Socket\s*:\s*(\S+)\s+(\d+)") { $cur.A = $Matches[1]; $cur.S = $Matches[2] }
-            elseif ($ln -match "^\s*Initiator Name\s*:\s*(\S+)") { $cur.I = $Matches[1] }
-            elseif ($ln -match "^\s*Port Number\s*:\s*(\d+)") { $cur.P = $Matches[1] }
-        }
-        Say "清掉了以前那块已经不在的盘 $($ot.NodeAddress)"
+        foreach ($pt in @($persist | Where-Object T -eq $t)) { $null = iscsicli RemovePersistentTarget $pt.I $pt.T $pt.P $pt.A $pt.S 2>&1 }
+        Disconnect-IscsiTarget -NodeAddress $t -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+        Say "清掉了以前那块已经不在的盘 $t"
     }
 }
 
@@ -246,11 +246,9 @@ if ($Mcs -gt 1) {
     # 旧版本开过多连接：在线移除附加连接（保留第一条，盘不会断开）
     $sid = (Get-IscsiSession | Where-Object TargetNodeAddress -eq $Iqn).SessionIdentifier
     if ($sid) {
-        $cur = $null; $cids = @()
-        foreach ($l in (iscsicli SessionList)) {
-            if ($l -match "Session Id\s*:\s*(\S+)") { $cur = $Matches[1] }
-            elseif ($cur -eq $sid -and $l -match "Connection Id\s*:\s*(\S+)") { $cids += $Matches[1] }
-        }
+        # 用 PowerShell 对象取连接 ID：iscsicli SessionList 的输出跟着系统语言变（中文是「连接 ID」）
+        $cids = @(Get-IscsiSession -SessionIdentifier $sid -ErrorAction SilentlyContinue | Get-IscsiConnection -ErrorAction SilentlyContinue |
+                  ForEach-Object ConnectionIdentifier)
         if ($cids.Count -gt 1) {
             foreach ($cid in $cids[1..($cids.Count - 1)]) { $null = iscsicli RemoveConnection $sid $cid 2>&1 }
             Say "已移除 $($cids.Count - 1) 条附加连接，现在是单连接"
