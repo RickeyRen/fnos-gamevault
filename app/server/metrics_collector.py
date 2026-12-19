@@ -33,6 +33,8 @@ class MetricsCollector:
         self._buf60: List[Dict[str, Any]] = []
         self.hist_1h: Deque[Dict[str, Any]] = collections.deque(maxlen=360)
         self.hist_24h: Deque[Dict[str, Any]] = collections.deque(maxlen=1440)
+        # NAS 自己在读写游戏盘（扫描游戏库、合并）：这段时间盘上的读写不是玩家电脑带来的
+        self.nas_busy = lambda: False
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -48,6 +50,10 @@ class MetricsCollector:
         while not self._stop.is_set():
             try:
                 snap = self._collect_once()
+                try:
+                    snap["nas_io"] = bool(self.nas_busy())
+                except Exception:  # noqa: BLE001
+                    snap["nas_io"] = False
                 with self._lock:
                     self.latest = snap
                     self.history.append(snap)
@@ -87,6 +93,7 @@ class MetricsCollector:
         avg = lambda f: round(sum(f(x) for x in snaps) / n, 2)
         out = dict(last)
         out["cpu_pct"] = avg(lambda x: x.get("cpu_pct", 0))
+        out["nas_io"] = any(x.get("nas_io") for x in snaps)
         sysd = dict(last.get("system") or {})
         sysd["mem_used_pct"] = avg(lambda x: (x.get("system") or {}).get("mem_used_pct", 0))
         out["system"] = sysd

@@ -208,7 +208,8 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
           )}
           {players.map((p, i) => {
             const color = playerColor(p.name, players.map((x) => x.name));
-            const spark = history.map((m) => p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0));
+            // 电脑没连时盘上的读写是 NAS 自己的（扫描游戏库、合并），不算玩家的活动
+            const spark = history.map((m) => (!p.online || m.scan_running || m.nas_io ? 0 : p.volumes.reduce((s, v) => s + ((m.blocks[v.block_name]?.read_mbs ?? 0) + (m.blocks[v.block_name]?.write_mbs ?? 0)), 0)));
             const usedB = p.volumes.reduce((s, v) => s + v.used_bytes, 0);
             const sizeB = p.volumes.reduce((s, v) => s + v.logical_size_bytes, 0);
             // 建好盘但还没在电脑上运行过连接脚本

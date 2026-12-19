@@ -128,6 +128,7 @@ merger = MergeRunner({
 
 _scan_lock = threading.Lock()
 _scan_running = False
+metrics.nas_busy = lambda: _scan_running or merger.running
 
 
 def _fill_covers(report: Optional[Dict[str, Any]]) -> bool:

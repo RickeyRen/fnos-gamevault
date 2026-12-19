@@ -86,8 +86,10 @@ export function computePlayers(o: Overview | null, m: Metrics | null): Player[] 
       }
     }
   }
-  if (m) {
+  // 只算玩家电脑带来的读写：电脑没连、或 NAS 在扫描游戏库时，盘上的读写是 NAS 自己的
+  if (m && !m.scan_running && !m.nas_io) {
     for (const p of byOwner.values()) {
+      if (!p.online) continue;
       p.rateMbs = p.volumes.reduce((s, v) => {
         const b = m.blocks[v.block_name];
         return s + (b ? b.read_mbs + b.write_mbs : 0);

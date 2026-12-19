@@ -188,6 +188,8 @@ export interface Metrics {
   cache_io?: { bcache: { hit: number; miss: number } | null; zfs: { mem: number; l2: number; miss: number } | null };
   scan_running?: boolean;
   benchmark_running?: boolean;
+  /** NAS 自己在读写游戏盘（扫描游戏库、合并）：这段时间的盘读写不算玩家的活动 */
+  nas_io?: boolean;
 }
 
 export interface Session {
