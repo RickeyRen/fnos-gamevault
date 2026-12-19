@@ -320,6 +320,8 @@ export interface Overview {
   scan_running: boolean;
   benchmark_running: boolean;
   net_cc?: NetCC;
+  /** 玩家名 → 头像地址（连接脚本从玩家电脑本机的 Steam 头像缓存传上来） */
+  avatars?: Record<string, string>;
 }
 
 /** 局域网 TCP 拥塞算法：BBR 会让游戏盘慢一半 */

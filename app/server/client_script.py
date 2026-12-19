@@ -274,6 +274,37 @@ if ($n -eq 0) {
 if ($n -gt 0 -and -not $registered) { Warn "Steam 里还没有这个库：Steam → 设置 → 存储空间 → 添加驱动器 → 选 ${Letter}:\SteamLibrary" }
 elseif ($n -gt 0) { Write-Host "Steam 库已登记，重启 Steam 就能看到全部游戏" -ForegroundColor Green }
 Write-Host "战网 / 米哈游 / WeGame 等启动器：第一次在启动器里选「定位游戏」，指到 ${Letter}:\ 下对应文件夹" -ForegroundColor Green
+
+# 玩家头像：用这台电脑上 Steam 客户端缓存的头像（Steam\config\avatarcache），只传给 NAS，不访问 Steam 网站
+if ($AvatarUrl -and $AvatarToken) {
+    try {
+        $sp = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+        $steamId = $null
+        if ($sp) {
+            # 正在登录的账号优先，其次 loginusers.vdf 里标为最近 / 时间最新的账号
+            $au = (Get-ItemProperty "HKCU:\Software\Valve\Steam\ActiveProcess" -ErrorAction SilentlyContinue).ActiveUser
+            if ($au -and [int64]$au -gt 0) { $steamId = [string](76561197960265728 + [int64]$au) }
+            $lu = Join-Path $sp "config\loginusers.vdf"
+            if ((-not $steamId -or -not (Test-Path (Join-Path $sp "config\avatarcache\$steamId.png"))) -and (Test-Path $lu)) {
+                $best = $null; $bestTs = -1
+                foreach ($m in [regex]::Matches((Get-Content $lu -Raw -Encoding UTF8), '"(7656\d{13})"\s*\{([^}]*)\}')) {
+                    $body = $m.Groups[2].Value
+                    $ts = 0; if ($body -match '"timestamp"\s+"(\d+)"') { $ts = [int64]$Matches[1] }
+                    if ($body -match '"MostRecent"\s+"1"') { $ts += 1e12 }
+                    if ($ts -gt $bestTs -and (Test-Path (Join-Path $sp "config\avatarcache\$($m.Groups[1].Value).png"))) { $best = $m.Groups[1].Value; $bestTs = $ts }
+                }
+                if ($best) { $steamId = $best }
+            }
+        }
+        $f = if ($steamId) { Join-Path $sp "config\avatarcache\$steamId.png" } else { "" }
+        if ($f -and (Test-Path $f) -and (Get-Item $f).Length -lt 512KB) {
+            [Net.WebRequest]::DefaultWebProxy = New-Object Net.WebProxy
+            $b = @{ token = $AvatarToken; image = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) } | ConvertTo-Json -Compress
+            $null = Invoke-RestMethod -Uri $AvatarUrl -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 20 -UseBasicParsing
+            Say "已把这台电脑的 Steam 头像设为 $Player 在 GameVault 里的头像"
+        }
+    } catch {}
+}
 '''
 
 
@@ -342,7 +373,8 @@ def _ps_str(s: str) -> str:
 
 
 def build_cmd(player: str, iqn: str, portal: str, nas_ips, mcs: int = 8, chap_user: str = "", chap_pass: str = "",
-              clean_fnos: bool = False, iqn_prefix: str = "", pair_url: str = "", pair_token: str = "") -> str:
+              clean_fnos: bool = False, iqn_prefix: str = "", pair_url: str = "", pair_token: str = "",
+              avatar_url: str = "", avatar_token: str = "") -> str:
     mcs = max(1, min(8, int(mcs)))
     gv = GV_MCS.replace("__MCS__", str(mcs)).replace("__PREFIX__", iqn_prefix)
     head = "\n".join([
@@ -357,6 +389,8 @@ def build_cmd(player: str, iqn: str, portal: str, nas_ips, mcs: int = 8, chap_us
         f"$PairUrl = {_ps_str(pair_url)}",
         f"$PairToken = {_ps_str(pair_token)}",
         f"$IqnPrefix = {_ps_str(iqn_prefix)}",
+        f"$AvatarUrl = {_ps_str(avatar_url)}",
+        f"$AvatarToken = {_ps_str(avatar_token)}",
         "$GvMcs = @'\n" + gv + "'@",
     ])
     return _wrap(head + "\n" + GRANT_FN + PS_BODY.replace("__PICK__", PICK_PORTAL))

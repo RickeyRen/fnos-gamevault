@@ -3,17 +3,18 @@ import { Cpu, Gauge, MemoryStick, Play, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { PageKey } from "../App";
 import { PageHeader } from "../App";
-import { computePlayers, friendlyName } from "../lib/derive";
+import { computePlayers, friendlyName, playerColor } from "../lib/derive";
 import { recentPlay } from "../lib/games";
 import { api } from "../lib/api";
 import { useData, useProMode, useRangeHistory, timeLabel, type Range } from "../lib/store";
 import { useAction } from "../lib/useAction";
 import { cn, fmtBytes, fmtRate, fmtTime } from "../lib/format";
 import type { BenchItem } from "../lib/types";
-import { Badge, Bar, Button, Card, CardTitle, Empty, LiveDot, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
+import { Badge, Bar, Button, Card, CardTitle, Empty, Page, Segmented, Skeleton, Stat, Select } from "../ui/core";
 import { AreaChart, BarsChart } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 import { PerfTestCard } from "../ui/PerfTest";
+import { PlayerAvatar } from "../ui/PlayerAvatar";
 
 export default function PerformancePage(_: { go: (p: PageKey) => void }) {
   const { overview: o, live } = useData();
@@ -42,7 +43,8 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
     return v.role === "base" ? "母盘" : v.owner || v.display_name || v.name;
   };
   // 正在读写的玩家盘：谁、多快、最近玩的是哪款
-  const busyPlayers = computePlayers(o, live).filter((p) => p.rateMbs >= 1);
+  const allPlayers = computePlayers(o, live);
+  const busyPlayers = allPlayers.filter((p) => p.rateMbs >= 1);
   const allDevs = Object.keys(live.blocks).sort();
   const devColors = ["#0a84ff", "#bf5af2", "#ff9f0a", "#30d158", "#ff375f", "#64d2ff", "#5e5ce6", "#ffd60a"];
 
@@ -139,7 +141,7 @@ export default function PerformancePage(_: { go: (p: PageKey) => void }) {
                 const fresh = rp && Date.now() / 1000 - rp.ts < 6 * 3600;
                 return (
                   <div key={p.name} className="flex items-center gap-2.5 rounded-[12px] bg-fill px-3 py-2 text-[12.5px]">
-                    <LiveDot />
+                    <PlayerAvatar name={p.name} color={playerColor(p.name, allPlayers.map((x) => x.name))} src={o.avatars?.[p.name]} online={p.online} rateMbs={p.rateMbs} size={30} />
                     <span className="min-w-0 flex-1 truncate">
                       <b>{p.name}</b>
                       <span className="text-label-2"> 正在读盘{fresh ? ` · 可能在玩 ${rp!.game.name}` : ""}</span>

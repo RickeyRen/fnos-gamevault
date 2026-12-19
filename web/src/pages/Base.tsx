@@ -15,6 +15,7 @@ import { fmtAgo, fmtBytes, fmtTime, cn } from "../lib/format";
 import type { FsList, MergeInfo, MergeResult } from "../lib/types";
 import { Modal } from "../ui/overlay";
 import { SafetyCard } from "../ui/BaseSafety";
+import { PlayerAvatar } from "../ui/PlayerAvatar";
 import { Badge, Bar, Button, Card, CardTitle, Empty, LoadError, Page, Skeleton, Spinner, Input, Select } from "../ui/core";
 
 export default function BasePage({ go }: { go: (p: PageKey) => void }) {
@@ -336,7 +337,8 @@ function FlowCard({ base, clones, running, progress }: { base: string; clones: {
   // 进度 86% 之前在收游戏，之后在给每人换新盘（和后端的阶段划分一致）
   const s1: StepState = running ? (progress < 0.86 ? "active" : "done") : "idle";
   const s2: StepState = running && progress >= 0.86 ? "active" : "idle";
-  const people = clones.map((c) => ({ key: c.name, label: c.owner || c.name, color: playerColor(c.owner || c.name, clones.map((x) => x.owner || x.name)) }));
+  const { overview } = useData();
+  const people = clones.map((c) => ({ key: c.name, label: c.owner || c.name, color: playerColor(c.owner || c.name, clones.map((x) => x.owner || x.name)), src: overview?.avatars?.[c.owner || c.name] }));
   return (
     <Card>
       <CardTitle sub={running ? (s2 === "active" ? "第 2 步：给每人换上新的游戏盘" : "第 1 步：把新装的游戏收进母盘") : "每次合并分两步，全自动完成"}>合并流程</CardTitle>
@@ -384,7 +386,7 @@ function Stage({ tone, visual, title, sub, pulse }: { tone: "plain" | "accent" |
 }
 
 /** 玩家头像叠在一起；没有玩家时显示一个占位图标 */
-function Avatars({ people, fresh }: { people: { key: string; label: string; color: string }[]; fresh?: boolean }) {
+function Avatars({ people, fresh }: { people: { key: string; label: string; color: string; src?: string }[]; fresh?: boolean }) {
   if (!people.length)
     return (
       <HugeiconsIcon icon={UserGroupIcon} size={30} strokeWidth={1.5} className="text-label-3" />
@@ -393,14 +395,16 @@ function Avatars({ people, fresh }: { people: { key: string; label: string; colo
   return (
     <div className="flex items-center">
       {shown.map((p, i) => (
-        <span
+        <PlayerAvatar
           key={p.key}
-          title={p.label}
-          className={cn("grid h-7 w-7 place-items-center rounded-full text-[11.5px] font-bold ring-2 ring-[var(--card)] @psm:h-9 @psm:w-9 @psm:text-[13.5px]", i > 0 && "-ml-2 @psm:-ml-2.5")}
-          style={{ background: `color-mix(in srgb, ${p.color} 22%, var(--card))`, color: p.color, zIndex: shown.length - i }}
-        >
-          {p.label.slice(0, 1).toUpperCase()}
-        </span>
+          name={p.label}
+          color={p.color}
+          src={p.src}
+          ring={false}
+          size={28}
+          className={cn("ring-2 ring-[var(--card)] @psm:!h-9 @psm:!w-9 [&>span]:@psm:!h-9 [&>span]:@psm:!w-9 [&>span]:@psm:!text-[14px]", i > 0 && "-ml-2 @psm:-ml-2.5")}
+          style={{ zIndex: shown.length - i }}
+        />
       ))}
       {people.length > shown.length && (
         <span className="-ml-2 grid h-7 w-7 place-items-center rounded-full bg-fill-2 text-[10.5px] @psm:-ml-2.5 @psm:h-9 @psm:w-9 @psm:text-[11.5px] font-semibold text-label ring-[2.5px] ring-[var(--card)]">+{people.length - shown.length}</span>

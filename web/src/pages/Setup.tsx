@@ -18,6 +18,7 @@ import { INSTALL_KEY, pagePortal, setupState, type PlayerState } from "../lib/se
 import type { Overview, ZfsPool } from "../lib/types";
 import { Badge, Button, Card, Crumbs, Field, LiveDot, Page, Skeleton, Select, spring } from "../ui/core";
 import { zfsPoolLabel } from "./Volumes";
+import { PlayerAvatar } from "../ui/PlayerAvatar";
 
 /* ---------- 术语：虚线下划线，点一下看大白话解释 ---------- */
 const TERMS: Record<string, string> = {
@@ -512,7 +513,7 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
       {players.length > 0 && (
         <div className="grid gap-2.5">
           {players.map((p) => (
-            <PlayerRow key={p.vol.id} p={p} color={playerColor(p.name, players.map((x) => x.name))} onContinue={() => setAdd({ vol: p.vol.id })} />
+            <PlayerRow key={p.vol.id} p={p} avatar={o.avatars?.[p.name]} color={playerColor(p.name, players.map((x) => x.name))} onContinue={() => setAdd({ vol: p.vol.id })} />
           ))}
         </div>
       )}
@@ -543,16 +544,14 @@ function PlayersStep({ o, players }: { o: Overview; players: PlayerState[] }) {
   );
 }
 
-function PlayerRow({ p, color, onContinue }: { p: PlayerState; color: string; onContinue: () => void }) {
+function PlayerRow({ p, color, avatar, onContinue }: { p: PlayerState; color: string; avatar?: string; onContinue: () => void }) {
   const [more, setMore] = useState(false);
   const href = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal() });
   const repair = api.clientScriptUrl({ volume_id: p.vol.id, portal: pagePortal(), pair: true });
   return (
     <div className="rounded-[16px] bg-fill px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[15px] font-bold" style={{ background: `color-mix(in srgb, ${color} 18%, var(--card))`, color }}>
-          {p.name.slice(0, 1).toUpperCase()}
-        </span>
+        <PlayerAvatar name={p.name} color={color} src={avatar} online={p.online} size={42} />
         {/* 状态标签放在名字下面：手机竖屏时右边只留一个按钮，名字和容量不会被挤成一两个字一行 */}
         <div className="min-w-[8rem] flex-1">
           <div className="font-semibold break-words">{p.name}</div>

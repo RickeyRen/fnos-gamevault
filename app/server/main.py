@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """GameVault HTTP/SSE API server + embedded static SPA host (zero third-party deps)."""
 
+import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -80,7 +82,7 @@ metrics = MetricsCollector(storage, history_len=180)
 orchestrator = CloneOrchestrator(storage, iscsi)
 bench = BenchmarkRunner(store)
 auth = Auth(store, DATA_DIR)
-PUBLIC_API = {"/api/pair", "/api/check/pair", "/api/check/report", "/api/perftest/report", "/api/perftest/stream", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
+PUBLIC_API = {"/api/pair", "/api/avatar/upload", "/api/check/pair", "/api/check/report", "/api/perftest/report", "/api/perftest/stream", "/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"}
 
 def _perf_resolve(iqn: str):
     iqn = (iqn or "").strip().lower()
@@ -321,6 +323,101 @@ def _pair(token: str, initiator: str) -> tuple:
     changed = old.get("initiators") != [initiator]
     store.log_audit("iscsi_pair", vol["name"], "ok", f"已配对电脑 {initiator}" + ("（替换了之前绑定的电脑）" if old.get("initiators") and changed else ""))
     return 200, {"ok": True, "iqn": iscsi.iqn_for(vol["name"]), "message": "已配对"}
+
+
+# ---------- 玩家头像：连接脚本读玩家电脑本机的 Steam 头像缓存（Steam\config\avatarcache），只传给 NAS ----------
+# 不访问 Steam 网站、不传 SteamID；凭连接脚本里的头像码上传，按来源 IP 限流
+AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
+AVATAR_TTL = 30 * 86400
+AVATAR_MAX = 512 * 1024
+_avatar_lock = threading.Lock()
+
+
+def _avatar_key(name: str) -> str:
+    return hashlib.sha1((name or "").strip().lower().encode("utf-8")).hexdigest()[:16]
+
+
+def _image_type(b: bytes) -> str:
+    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if b.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _new_avatar_token(volume_id: str) -> str:
+    token = secrets.token_urlsafe(24)
+    now = time.time()
+    with _avatar_lock:
+        toks = {k: v for k, v in (store.get_setting("avatar_tokens", {}) or {}).items() if v.get("exp", 0) > now}
+        toks[Auth._tid(token)] = {"volume_id": volume_id, "exp": now + AVATAR_TTL}
+        if len(toks) > 200:
+            toks = dict(sorted(toks.items(), key=lambda kv: kv[1]["exp"])[-200:])
+        store.set_setting("avatar_tokens", toks)
+    return token
+
+
+def _avatar_upload(token: str, image_b64: str) -> tuple:
+    now = time.time()
+    rec = (store.get_setting("avatar_tokens", {}) or {}).get(Auth._tid(token or ""))
+    if not rec or rec.get("exp", 0) <= now:
+        return 403, {"ok": False, "error": "头像码无效或已过期，请重新下载连接脚本"}
+    vol = _find_volume(rec["volume_id"])
+    if not vol:
+        return 404, {"ok": False, "error": "这块盘已经不在了"}
+    try:
+        raw = base64.b64decode(image_b64 or "", validate=True)
+    except Exception:  # noqa: BLE001
+        return 400, {"ok": False, "error": "图片格式不对"}
+    ctype = _image_type(raw)
+    if not ctype or len(raw) > AVATAR_MAX:
+        return 400, {"ok": False, "error": "只接受 512 KB 以内的 PNG / JPEG / GIF / WebP"}
+    who = vol.get("owner") or vol.get("display_name") or vol["name"]
+    key = _avatar_key(who)
+    with _avatar_lock:
+        os.makedirs(AVATAR_DIR, mode=0o700, exist_ok=True)
+        path = os.path.join(AVATAR_DIR, key)
+        old = b""
+        try:
+            with open(path, "rb") as f:
+                old = f.read()
+        except OSError:
+            pass
+        meta = store.get_setting("avatars", {}) or {}
+        if old != raw or key not in meta:
+            tmp = path + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+            meta[key] = {"name": who, "type": ctype, "ts": int(now)}
+            store.set_setting("avatars", meta)
+            store.log_audit("avatar", who, "ok", "从玩家电脑的 Steam 头像缓存更新了头像")
+    return 200, {"ok": True, "message": "头像已更新"}
+
+
+def _avatars_view() -> Dict[str, str]:
+    return {m["name"]: f"api/avatar?k={k}&v={m['ts']}" for k, m in (store.get_setting("avatars", {}) or {}).items() if m.get("name")}
+
+
+def _avatar_delete(name: str) -> bool:
+    key = _avatar_key(name)
+    with _avatar_lock:
+        meta = store.get_setting("avatars", {}) or {}
+        if key not in meta:
+            return False
+        meta.pop(key)
+        store.set_setting("avatars", meta)
+        try:
+            os.remove(os.path.join(AVATAR_DIR, key))
+        except OSError:
+            pass
+    store.log_audit("avatar", name, "ok", "删除了头像")
+    return True
 
 
 # ---------- 母盘体检：母盘的可写副本临时导出给一台玩家电脑，在 Windows 上跑 chkdsk ----------
@@ -757,6 +854,7 @@ def _build_overview(lite: bool = False) -> dict:
             "exports": _exports_view(),
             "renamed": _renamed_view(targets),
         },
+        "avatars": _avatars_view(),
         "library": lib,
         "scan_running": _scan_running,
         "benchmark_running": bench.running,
@@ -905,6 +1003,25 @@ class GameVaultHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
         if self._gate(path):
+            return
+
+        if path == "/api/avatar":
+            k = (qs.get("k") or [""])[0]
+            meta = (store.get_setting("avatars", {}) or {}).get(k) if re.fullmatch(r"[0-9a-f]{16}", k) else None
+            try:
+                with open(os.path.join(AVATAR_DIR, k), "rb") as f:
+                    data = f.read() if meta else b""
+            except OSError:
+                data = b""
+            if not data:
+                return self._send_json({"ok": False, "error": "没有这张头像"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", meta["type"])
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=86400")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
             return
 
         if path == "/api/auth/status":
@@ -1125,6 +1242,7 @@ class GameVaultHandler(BaseHTTPRequestHandler):
                     mcs=1, chap_user=chap_user, chap_pass=chap_pass,
                     clean_fnos=(qs.get("clean") or ["0"])[0] == "1", iqn_prefix=iscsi.IQN_PREFIX,
                     pair_url=pair_url, pair_token=token,
+                    avatar_url=f"http://{portal}:{PORT}/api/avatar/upload", avatar_token=_new_avatar_token(vid),
                 )
                 fname = client_script.safe_filename(who)
             data = text.encode("utf-8")
@@ -1207,6 +1325,17 @@ class GameVaultHandler(BaseHTTPRequestHandler):
         body = self._read_json()
         if self._gate(path) or self._auth_post(path, body):
             return
+
+        if path == "/api/avatar/upload":  # 公开接口：凭连接脚本里的头像码，按来源 IP 限流
+            if not auth._take_attempt("avatar:" + self._ip()):
+                return self._send_json({"ok": False, "error": "尝试次数太多，请 5 分钟后再试"}, 429)
+            code, res = _avatar_upload(str(body.get("token", "")), str(body.get("image", "")))
+            if res.get("ok"):
+                auth._clear_attempts("avatar:" + self._ip())
+            return self._send_json(res, code)
+
+        if path == "/api/avatar/delete":
+            return self._send_json({"ok": _avatar_delete(str(body.get("name", "")))})
 
         if path == "/api/pair":  # 公开接口：凭连接脚本里的配对码登记电脑，按来源 IP 限流
             if not auth._take_attempt("pair:" + self._ip()):

@@ -15,6 +15,7 @@ import { Badge, Bar, Button, Card, CardTitle, LiveDot, Page, Segmented, Skeleton
 import { ActivityRings, AreaChart, MiniBars, StackBar } from "../ui/charts";
 import { CacheHeat, cacheSource } from "../ui/CacheHeat";
 import { AddPlayerModal } from "../ui/AddPlayer";
+import { PlayerAvatar } from "../ui/PlayerAvatar";
 
 
 export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
@@ -215,9 +216,7 @@ export default function OverviewPage({ go }: { go: (p: PageKey) => void }) {
             return (
               <Card key={p.name} hover>
                 <div className="flex items-center gap-3">
-                  <div className="grid h-11 w-11 place-items-center rounded-full text-[17px] font-bold" style={{ background: `color-mix(in srgb, ${color} 18%, var(--card))`, color }}>
-                    {p.name.slice(0, 1).toUpperCase()}
-                  </div>
+                  <PlayerAvatar name={p.name} color={color} src={o.avatars?.[p.name]} online={p.online} rateMbs={p.rateMbs} size={46} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[15px] font-semibold" title={p.name}>{p.name}</div>
                     <div className="truncate text-[12px] text-label-2">{p.online ? p.ips.join("、") : pending ? "电脑还没连上" : "电脑没开"}</div>
